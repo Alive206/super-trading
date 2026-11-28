@@ -1,0 +1,35 @@
+syntax = "v1"
+
+type (
+	LoginReq {
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}
+	LoginResp {
+		Token     string `json:"token"`
+		ExpiresAt int64  `json:"expiresAt"`
+		UserId    int64  `json:"userId"`
+		Username  string `json:"username"`
+	}
+	VerifyReq {
+		Authorization string `header:"Authorization,optional"`
+	}
+	VerifyResp {
+		UserId   int64    `json:"userId"`
+		Username string   `json:"username"`
+		Roles    []string `json:"roles"`
+	}
+)
+
+@server (
+	prefix: /internal/iam
+	group:  auth
+)
+service iam-api {
+	@handler login
+	post /login (LoginReq) returns (LoginResp)
+
+	@handler verify
+	get /verify (VerifyReq) returns (VerifyResp)
+}
+

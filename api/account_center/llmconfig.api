@@ -1,0 +1,57 @@
+syntax = "v1"
+
+type (
+	EffectiveLLMConfigReq {
+		UserId int64 `header:"X-User-Id"`
+	}
+	EffectiveLLMConfigResp {
+		BaseUrl   string `json:"baseUrl"`
+		ApiKey    string `json:"apiKey"`
+		ModelMain string `json:"modelMain"`
+		ModelFast string `json:"modelFast"`
+		Source    string `json:"source"`
+	}
+	// 写入请求。ApiKey 只出现在请求里，响应不回显。
+	SetUserLLMConfigReq {
+		UserId    int64  `header:"X-User-Id"`
+		BaseUrl   string `json:"baseUrl"`
+		ApiKey    string `json:"apiKey"`
+		ModelMain string `json:"modelMain,optional"`
+		ModelFast string `json:"modelFast,optional"`
+	}
+	SetUserLLMConfigResp {
+		BaseUrl     string `json:"baseUrl"`
+		ApiKeyLast4 string `json:"apiKeyLast4"`
+		ModelMain   string `json:"modelMain"`
+		ModelFast   string `json:"modelFast"`
+		UpdatedAt   string `json:"updatedAt"`
+	}
+	// 读取自己的配置。响应没有 Key 字段，只返回是否已设置与末 4 位。
+	GetUserLLMConfigReq {
+		UserId int64 `header:"X-User-Id"`
+	}
+	GetUserLLMConfigResp {
+		HasKey      bool   `json:"hasKey"`
+		BaseUrl     string `json:"baseUrl"`
+		ApiKeyLast4 string `json:"apiKeyLast4"`
+		ModelMain   string `json:"modelMain"`
+		ModelFast   string `json:"modelFast"`
+		UpdatedAt   string `json:"updatedAt"`
+	}
+)
+
+@server (
+	prefix: /internal/account
+	group:  llmconfig
+)
+service account_center-api {
+	@handler effectiveLLMConfig
+	get /llm-config/effective (EffectiveLLMConfigReq) returns (EffectiveLLMConfigResp)
+
+	@handler getUserLLMConfig
+	get /llm-config (GetUserLLMConfigReq) returns (GetUserLLMConfigResp)
+
+	@handler setUserLLMConfig
+	put /llm-config (SetUserLLMConfigReq) returns (SetUserLLMConfigResp)
+}
+

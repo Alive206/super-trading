@@ -1,0 +1,275 @@
+"""HTTP routes for agent conversations and runs.
+
+Traffic reaches these routes through traefik, which validates the JWT with iam and injects
+X-User-Id. Traefik strips any client-supplied identity header first, and the service checks the
+internal secret, so the X-User-Id value here is trusted.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+from collections.abc import AsyncIterator
+from typing import Any, Protocol
+
+from fastapi import APIRouter, Header, HTTPException, Request
+from fastapi.responses import JSONResponse, StreamingResponse
+from pydantic import BaseModel, Field
+
+from agent.store import runs
+from shared.db import Connectable
+from shared.http import ok
+
+SSE_KEEPALIVE_SECONDS = 15.0
+SSE_POLL_SECONDS = 1.0
+MAX_QUESTION_CHARS = 2000
+MAX_SYMBOLS = 5
+MAX_TITLE_CHARS = 100
+DEFAULT_TITLE = "新对话"
+MAX_LIST_LIMIT = 100
+MAX_MESSAGE_LIMIT = 500
+_SYMBOL_RE = re.compile(r"^\d{6}\.(SH|SZ|BJ)$")
+_CLIENT_REQUEST_RE = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
+
+
+class RunStarter(Protocol):
+    def start(self, run: runs.RunRecord) -> None: ...
+
+
+class MessageIn(BaseModel):
+    clientRequestId: str = Field(min_length=1, max_length=64)
+    question: str = Field(min_length=1, max_length=MAX_QUESTION_CHARS)
+    symbols: list[str] = Field(default_factory=list, max_length=MAX_SYMBOLS)
+
+
+class ConversationIn(BaseModel):
+    title: str | None = Field(default=None, max_length=MAX_TITLE_CHARS)
+
+
+class ConversationPatch(BaseModel):
+    title: str = Field(min_length=1, max_length=MAX_TITLE_CHARS)
+
+
+def _conversation_view(c: runs.ConversationRecord) -> dict[str, Any]:
+    return {
+        "id": c.id,
+        "title": c.title,
+        "createdAt": c.created_at.isoformat(),
+        "updatedAt": c.updated_at.isoformat(),
+    }
+
+
+def _message_view(m: runs.MessageRecord) -> dict[str, Any]:
+    return {
+        "id": m.id,
+        "role": m.role,
+        "content": m.content,
+        "runId": m.run_id,
+        "createdAt": m.created_at.isoformat(),
+    }
+
+
+def _user_id(x_user_id: str | None) -> int:
+    if x_user_id is None or not x_user_id.isdigit():
+        raise HTTPException(status_code=401, detail="missing or invalid X-User-Id")
+    return int(x_user_id)
+
+
+def _run_view(run: runs.RunRecord) -> dict[str, Any]:
+    return {
+        "runId": run.id,
+        "conversationId": run.conversation_id,
+        "status": run.status,
+        "model": run.model,
+        "confidence": run.confidence,
+        "result": run.result,
+        "error": run.error,
+        "createdAt": run.created_at.isoformat(),
+        "finishedAt": run.finished_at.isoformat() if run.finished_at else None,
+    }
+
+
+def _envelope(code: int, msg: str, data: Any) -> JSONResponse:
+    status = code if code >= 400 else 200
+    return JSONResponse({"code": code, "msg": msg, "data": data}, status_code=status)
+
+
+def build_router(pool: Connectable, starter: RunStarter) -> APIRouter:
+    router = APIRouter(prefix="/internal/agent")
+
+    @router.post("/conversations", status_code=201)
+    async def create_conversation(
+        body: ConversationIn,
+        x_user_id: str | None = Header(default=None, alias="X-User-Id"),
+    ) -> JSONResponse:
+        user_id = _user_id(x_user_id)
+        conv_id = await runs.create_conversation(pool, user_id, body.title or DEFAULT_TITLE)
+        record = await runs.get_conversation(pool, user_id, conv_id)
+        assert record is not None
+        return JSONResponse(
+            {"code": 0, "msg": "ok", "data": _conversation_view(record)}, status_code=201
+        )
+
+    @router.get("/conversations")
+    async def list_conversations(
+        limit: int = 50,
+        x_user_id: str | None = Header(default=None, alias="X-User-Id"),
+    ) -> dict[str, Any]:
+        user_id = _user_id(x_user_id)
+        capped = min(max(limit, 1), MAX_LIST_LIMIT)
+        records = await runs.list_conversations(pool, user_id, capped)
+        return ok({"items": [_conversation_view(r) for r in records]})
+
+    @router.get("/conversations/{conversation_id}/messages")
+    async def list_messages(
+        conversation_id: int,
+        limit: int = 200,
+        x_user_id: str | None = Header(default=None, alias="X-User-Id"),
+    ) -> dict[str, Any]:
+        user_id = _user_id(x_user_id)
+        if await runs.get_conversation(pool, user_id, conversation_id) is None:
+            raise HTTPException(status_code=404, detail="会话不存在")
+        capped = min(max(limit, 1), MAX_MESSAGE_LIMIT)
+        records = await runs.list_messages(pool, conversation_id, capped)
+        active = await runs.get_active_run(pool, conversation_id)
+        return ok({
+            "items": [_message_view(m) for m in records],
+            "activeRunId": active.id if active else None,
+        })
+
+    @router.patch("/conversations/{conversation_id}", response_model=None)
+    async def rename_conversation(
+        conversation_id: int,
+        body: ConversationPatch,
+        x_user_id: str | None = Header(default=None, alias="X-User-Id"),
+    ) -> JSONResponse | dict[str, Any]:
+        user_id = _user_id(x_user_id)
+        title = body.title.strip()
+        if not title:
+            return _envelope(400, "标题不能为空", None)
+        record = await runs.rename_conversation(pool, user_id, conversation_id, title)
+        if record is None:
+            raise HTTPException(status_code=404, detail="会话不存在")
+        return ok(_conversation_view(record))
+
+    @router.delete("/conversations/{conversation_id}")
+    async def delete_conversation(
+        conversation_id: int,
+        x_user_id: str | None = Header(default=None, alias="X-User-Id"),
+    ) -> JSONResponse:
+        user_id = _user_id(x_user_id)
+        if await runs.get_conversation(pool, user_id, conversation_id) is None:
+            return _envelope(404, "会话不存在", None)
+        if await runs.has_active_run(pool, conversation_id):
+            return _envelope(409, "该会话有进行中的运行，请等待完成后再删除", None)
+        await runs.delete_conversation(pool, user_id, conversation_id)
+        return _envelope(0, "ok", None)
+
+    @router.post("/conversations/{conversation_id}/messages")
+    async def post_message(
+        conversation_id: int,
+        body: MessageIn,
+        x_user_id: str | None = Header(default=None, alias="X-User-Id"),
+    ) -> JSONResponse:
+        user_id = _user_id(x_user_id)
+        if not _CLIENT_REQUEST_RE.match(body.clientRequestId):
+            return _envelope(400, "clientRequestId 格式错误", None)
+        for s in body.symbols:
+            if not _SYMBOL_RE.match(s):
+                return _envelope(400, f"标的代码格式错误：{s}", None)
+
+        if await runs.get_conversation(pool, user_id, conversation_id) is None:
+            return _envelope(404, "会话不存在", None)
+
+        try:
+            run, created = await runs.create_run_with_message(
+                pool,
+                user_id=user_id,
+                conversation_id=conversation_id,
+                client_request_id=body.clientRequestId,
+                question=body.question,
+                symbols=body.symbols,
+            )
+        except runs.ActiveRunConflictError:
+            return _envelope(409, "该会话已有进行中的运行，请等待完成", None)
+
+        if created:
+            starter.start(run)
+            return JSONResponse(
+                {"code": 0, "msg": "ok", "data": {"runId": run.id, "status": run.status}},
+                status_code=202,
+            )
+        return JSONResponse(
+            {"code": 0, "msg": "ok", "data": {"runId": run.id, "status": run.status}},
+            status_code=200,
+        )
+
+    @router.get("/runs/{run_id}")
+    async def get_run(
+        run_id: int,
+        x_user_id: str | None = Header(default=None, alias="X-User-Id"),
+    ) -> dict[str, Any]:
+        user_id = _user_id(x_user_id)
+        run = await runs.get_run(pool, user_id, run_id)
+        if run is None:
+            raise HTTPException(status_code=404, detail="运行不存在")
+        return ok(_run_view(run))
+
+    @router.get("/runs/{run_id}/events")
+    async def stream_events(
+        run_id: int,
+        request: Request,
+        x_user_id: str | None = Header(default=None, alias="X-User-Id"),
+        last_event_id: str | None = Header(default=None, alias="Last-Event-ID"),
+    ) -> StreamingResponse:
+        user_id = _user_id(x_user_id)
+        if await runs.get_run(pool, user_id, run_id) is None:
+            raise HTTPException(status_code=404, detail="运行不存在")
+        after = _parse_seq(last_event_id)
+        return StreamingResponse(
+            _event_stream(pool, run_id, after, request),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    return router
+
+
+def _parse_seq(value: str | None) -> int:
+    if value is None:
+        return 0
+    try:
+        seq = int(value)
+    except ValueError:
+        return 0
+    return max(seq, 0)
+
+
+async def _event_stream(
+    pool: Connectable, run_id: int, after: int, request: Request
+) -> AsyncIterator[str]:
+    """Replay events after `after`, then poll until the run finishes or the client leaves."""
+    cursor = after
+    idle = 0.0
+    while True:
+        if await request.is_disconnected():
+            return
+        events = await runs.events_after(pool, run_id, cursor)
+        for e in events:
+            cursor = e.seq
+            payload = json.dumps(e.payload, ensure_ascii=False)
+            yield f"id: {e.seq}\nevent: {e.event_type}\ndata: {payload}\n\n"
+        if events:
+            idle = 0.0
+            if any(e.event_type in {"done", "error"} for e in events):
+                return
+        else:
+            idle += SSE_POLL_SECONDS
+            if idle >= SSE_KEEPALIVE_SECONDS:
+                yield ": keepalive\n\n"
+                idle = 0.0
+            run = await runs.get_run_by_id(pool, run_id)
+            if run is not None and run.status in {"succeeded", "failed", "interrupted"}:
+                return
+        await asyncio.sleep(SSE_POLL_SECONDS)

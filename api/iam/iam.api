@@ -1,0 +1,11 @@
+syntax = "v1"
+
+info (
+	title:   "iam"
+	desc:    "super-trading 身份认证服务：登录签发 JWT，ForwardAuth 校验 token 并返回身份与角色（内网，由 traefik 调用）"
+	author:  "super-trading"
+	version: "v1"
+)
+
+// 主文件只声明 info 与 import，不写接口。
+import "auth.api"

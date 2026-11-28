@@ -1,0 +1,13 @@
+syntax = "v1"
+
+info (
+	title:   "account_center"
+	desc:    "super-trading 账号中心：注册、账号密码校验（供 iam 调用）、用户查询、自选股、模型配置（内网，由 traefik 路由）"
+	author:  "super-trading"
+	version: "v1"
+)
+
+// 主文件只声明 info 与 import，不写接口。接口定义在组文件中，每个组文件对应一组功能相近的接口。
+import "account.api"
+import "watchlist.api"
+import "llmconfig.api"

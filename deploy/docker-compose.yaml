@@ -1,0 +1,65 @@
+name: super-trading
+
+services:
+  postgres:
+    image: postgres:15
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: st
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}
+      POSTGRES_DB: postgres
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U st -d postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  etcd:
+    image: quay.io/coreos/etcd:v3.5.17
+    restart: unless-stopped
+    command:
+      - etcd
+      - --name=st-etcd
+      - --data-dir=/etcd-data
+      - --enable-grpc-gateway
+      - --listen-client-urls=http://0.0.0.0:2379
+      # 服务以宿主机进程运行并经 127.0.0.1:2379 连接。广告地址必须是宿主机可达的地址，
+      # 否则客户端断线重连后会被引向容器名 etcd，宿主机解析失败。
+      - --advertise-client-urls=http://127.0.0.1:2379
+    ports:
+      - "127.0.0.1:2379:2379"
+    volumes:
+      - etcddata:/etcd-data
+
+  traefik:
+    image: traefik:v3.5
+    restart: unless-stopped
+    command:
+      - --entrypoints.web.address=:80
+      - --entrypoints.traefik.address=:8080
+      - --api.dashboard=true
+      - --api.insecure=true
+      - --providers.file.directory=/etc/traefik/dynamic
+      - --providers.file.watch=true
+      - --accesslog=true
+      - --log.level=INFO
+    environment:
+      # 供 dynamic/routes.yml 的 {{ env "ST_INTERNAL_SECRET" }} 读取，注入 X-Internal-Secret。
+      ST_INTERNAL_SECRET: ${ST_INTERNAL_SECRET:?set ST_INTERNAL_SECRET in deploy/.env}
+    # 后端服务以宿主机进程运行，容器内通过该名字访问宿主机。
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "8880:80"
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - ./traefik/dynamic:/etc/traefik/dynamic:ro
+
+volumes:
+  pgdata:
+  etcddata:

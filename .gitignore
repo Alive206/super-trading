@@ -1,0 +1,33 @@
+# secrets
+.env
+.env.*
+!.env.example
+*.local.yaml
+
+# python
+services/trading_analytics/.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# go
+bin/
+*.test
+*.out
+
+# runtime logs
+*.log
+
+# web
+web/node_modules/
+web/dist/
+
+# data cache (Parquet 等)
+data/
+*.parquet
+
+# ide
+.idea/
+.vscode/

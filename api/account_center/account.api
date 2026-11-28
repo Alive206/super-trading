@@ -1,0 +1,43 @@
+syntax = "v1"
+
+type (
+	RegisterReq {
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}
+	RegisterResp {
+		UserId   int64  `json:"userId"`
+		Username string `json:"username"`
+	}
+	VerifyCredentialReq {
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}
+	VerifyCredentialResp {
+		UserId   int64  `json:"userId"`
+		Username string `json:"username"`
+	}
+	GetUserReq {
+		Id int64 `path:"id"`
+	}
+	GetUserResp {
+		UserId   int64  `json:"userId"`
+		Username string `json:"username"`
+	}
+)
+
+@server (
+	prefix: /internal/account
+	group:  account
+)
+service account_center-api {
+	@handler register
+	post /auth/register (RegisterReq) returns (RegisterResp)
+
+	@handler verifyCredential
+	post /auth/verify (VerifyCredentialReq) returns (VerifyCredentialResp)
+
+	@handler getUser
+	get /users/:id (GetUserReq) returns (GetUserResp)
+}
+

@@ -1,0 +1,326 @@
+export const UNAUTHORIZED_EVENT = 'st:unauthorized'
+
+const TOKEN_KEY = 'st_token'
+const USERNAME_KEY = 'st_username'
+
+export type Period = 'day' | 'week' | 'month'
+export type Adjust = 'qfq' | 'raw'
+
+export interface Session {
+  token: string
+  username: string
+}
+
+export interface StockItem {
+  symbol: string
+  name: string
+  exchange: string
+  pinyinAbbr: string
+}
+
+export interface Bar {
+  date: string
+  open: number
+  high: number
+  low: number
+  close: number
+  volume: number
+  amount: number
+}
+
+interface Envelope<T> {
+  code: number
+  msg: string
+  data: T
+}
+
+export class ApiError extends Error {
+  status: number
+  code: number
+  msg: string
+
+  constructor(status: number, code: number, msg: string) {
+    super(msg)
+    this.name = 'ApiError'
+    this.status = status
+    this.code = code
+    this.msg = msg
+  }
+}
+
+export function errorMessage(err: unknown): string {
+  return err instanceof ApiError ? err.msg || '请求失败' : '请求失败，请稍后重试'
+}
+
+export function loadSession(): Session | null {
+  const token = localStorage.getItem(TOKEN_KEY)
+  const username = localStorage.getItem(USERNAME_KEY)
+  return token && username ? { token, username } : null
+}
+
+export function saveSession({ token, username }: Session) {
+  localStorage.setItem(TOKEN_KEY, token)
+  localStorage.setItem(USERNAME_KEY, username)
+}
+
+export function clearSession() {
+  localStorage.removeItem(TOKEN_KEY)
+  localStorage.removeItem(USERNAME_KEY)
+}
+
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const token = localStorage.getItem(TOKEN_KEY)
+  const headers: Record<string, string> = {}
+  if (token) {
+    headers.Authorization = `Bearer ${token}`
+  }
+  if (body !== undefined) {
+    headers['Content-Type'] = 'application/json'
+  }
+
+  let res: Response
+  try {
+    res = await fetch(`/v1${path}`, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+  } catch {
+    throw new ApiError(0, -1, '无法连接服务器')
+  }
+
+  if (res.status === 401) {
+    clearSession()
+    window.dispatchEvent(new Event(UNAUTHORIZED_EVENT))
+  }
+
+  const env: Envelope<T> | null = await res.json().catch(() => null)
+  if (!res.ok || !env || env.code !== 0) {
+    throw new ApiError(res.status, env?.code ?? -1, env?.msg || `请求失败（${res.status}）`)
+  }
+  return env.data
+}
+
+export async function register(username: string, password: string): Promise<void> {
+  await request('POST', '/account/auth/register', { username, password })
+}
+
+export function login(username: string, password: string) {
+  return request<{ token: string; expiresAt: number; userId: number; username: string }>(
+    'POST',
+    '/iam/login',
+    { username, password },
+  )
+}
+
+export async function getWatchlist(): Promise<string[]> {
+  return (await request<{ symbols: string[] }>('GET', '/account/watchlist')).symbols
+}
+
+export async function addToWatchlist(symbol: string): Promise<string[]> {
+  return (await request<{ symbols: string[] }>('POST', '/account/watchlist', { symbol })).symbols
+}
+
+export async function removeFromWatchlist(symbol: string): Promise<string[]> {
+  const path = `/account/watchlist/${encodeURIComponent(symbol)}`
+  return (await request<{ symbols: string[] }>('DELETE', path)).symbols
+}
+
+export async function searchStocks(q: string): Promise<StockItem[]> {
+  const params = new URLSearchParams({ q, limit: '20' })
+  return (await request<{ items: StockItem[] }>('GET', `/market/stocks/search?${params.toString()}`)).items
+}
+
+export async function syncStock(symbol: string): Promise<void> {
+  await request('POST', `/market/stocks/${encodeURIComponent(symbol)}/sync`)
+}
+
+export async function getBars(symbol: string, period: Period, adjust: Adjust): Promise<Bar[]> {
+  const params = new URLSearchParams({ period, adjust, limit: '500' })
+  const path = `/market/stocks/${encodeURIComponent(symbol)}/bars?${params.toString()}`
+  return (await request<{ bars: Bar[] }>('GET', path)).bars
+}
+
+// ---- 智能分析（agent）----
+
+export interface Conversation {
+  id: number
+  title: string
+  createdAt: string
+  updatedAt: string
+}
+
+export interface Message {
+  id: number
+  role: 'user' | 'assistant'
+  content: string
+  runId: number | null
+  createdAt: string
+}
+
+export interface RunView {
+  runId: number
+  conversationId: number
+  status: 'queued' | 'running' | 'succeeded' | 'failed' | 'interrupted'
+  model: string | null
+  confidence: 'high' | 'medium' | 'low' | null
+  result: { answer: string; confidence: string; evidence: unknown[]; notes: string[] } | null
+  error: string | null
+  createdAt: string
+  finishedAt: string | null
+}
+
+export interface RunEvent {
+  id: number
+  // status | node | token | done | error。token 的 data 为 { text }，只是草稿，最终答案以 GET 运行为准。
+  event: string
+  data: unknown
+}
+
+export async function createConversation(title?: string): Promise<Conversation> {
+  return request<Conversation>('POST', '/agent/conversations', title ? { title } : {})
+}
+
+export async function listConversations(): Promise<Conversation[]> {
+  return (await request<{ items: Conversation[] }>('GET', '/agent/conversations')).items
+}
+
+export interface MessageList {
+  items: Message[]
+  // 正在运行的 runId，没有则为 null。刷新页面后据此续接事件流。
+  activeRunId: number | null
+}
+
+export async function listMessages(conversationId: number): Promise<MessageList> {
+  const path = `/agent/conversations/${conversationId}/messages`
+  return request<MessageList>('GET', path)
+}
+
+export async function renameConversation(conversationId: number, title: string): Promise<Conversation> {
+  return request<Conversation>('PATCH', `/agent/conversations/${conversationId}`, { title })
+}
+
+// 删除会话及其消息。会话有进行中的运行时服务端返回 409。
+export async function deleteConversation(conversationId: number): Promise<void> {
+  await request('DELETE', `/agent/conversations/${conversationId}`)
+}
+
+// 发送一个问题。clientRequestId 由前端生成：同一次点击的重试会返回同一个 runId，不重复执行。
+export async function askQuestion(
+  conversationId: number,
+  clientRequestId: string,
+  question: string,
+  symbols: string[],
+): Promise<{ runId: number; status: string }> {
+  return request('POST', `/agent/conversations/${conversationId}/messages`, {
+    clientRequestId,
+    question,
+    symbols,
+  })
+}
+
+export async function getRun(runId: number): Promise<RunView> {
+  return request<RunView>('GET', `/agent/runs/${runId}`)
+}
+
+// 读取运行事件流。使用 fetch 而不是 EventSource，因为 EventSource 无法携带 Authorization 头。
+// 返回的 stop() 用于取消读取。断线后用 lastEventId 续传。
+export function streamRunEvents(
+  runId: number,
+  onEvent: (e: RunEvent) => void,
+  lastEventId = 0,
+): { stop: () => void; done: Promise<void> } {
+  const controller = new AbortController()
+  const token = localStorage.getItem(TOKEN_KEY)
+  const headers: Record<string, string> = { Accept: 'text/event-stream' }
+  if (token) headers.Authorization = `Bearer ${token}`
+  if (lastEventId > 0) headers['Last-Event-ID'] = String(lastEventId)
+
+  const done = (async () => {
+    const res = await fetch(`/v1/agent/runs/${runId}/events`, {
+      headers,
+      signal: controller.signal,
+    })
+    if (res.status === 401) {
+      clearSession()
+      window.dispatchEvent(new Event(UNAUTHORIZED_EVENT))
+      return
+    }
+    if (!res.ok || !res.body) throw new ApiError(res.status, -1, '事件流不可用')
+
+    const reader = res.body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ''
+    while (true) {
+      const { value, done: finished } = await reader.read()
+      if (finished) break
+      buffer += decoder.decode(value, { stream: true })
+      let boundary = buffer.indexOf('\n\n')
+      while (boundary !== -1) {
+        const block = buffer.slice(0, boundary)
+        buffer = buffer.slice(boundary + 2)
+        const parsed = parseSseBlock(block)
+        if (parsed) onEvent(parsed)
+        boundary = buffer.indexOf('\n\n')
+      }
+    }
+  })().catch((err: unknown) => {
+    if (controller.signal.aborted) return
+    throw err
+  })
+
+  return { stop: () => controller.abort(), done }
+}
+
+// 解析一个 SSE 块。注释行（以 : 开头）与空块返回 null。
+export function parseSseBlock(block: string): RunEvent | null {
+  let id = 0
+  let event = 'message'
+  const dataLines: string[] = []
+  for (const line of block.split('\n')) {
+    if (!line || line.startsWith(':')) continue
+    const idx = line.indexOf(':')
+    const field = idx === -1 ? line : line.slice(0, idx)
+    const value = idx === -1 ? '' : line.slice(idx + 1).replace(/^ /, '')
+    if (field === 'id') id = Number(value) || 0
+    else if (field === 'event') event = value
+    else if (field === 'data') dataLines.push(value)
+  }
+  if (dataLines.length === 0) return null
+  let data: unknown = dataLines.join('\n')
+  try {
+    data = JSON.parse(String(data))
+  } catch {
+    // 保留原始文本。
+  }
+  return { id, event, data }
+}
+
+// ---- 模型配置（user）----
+
+export interface ModelConfig {
+  hasKey: boolean
+  baseUrl: string
+  apiKeyLast4: string
+  modelMain: string
+  modelFast: string
+  updatedAt: string
+}
+
+export interface ModelConfigInput {
+  baseUrl: string
+  apiKey: string
+  modelMain: string
+  modelFast: string
+}
+
+// 读取自己的配置。响应不含 Key，只有是否已设置与末 4 位。
+export function getModelConfig(): Promise<ModelConfig> {
+  return request<ModelConfig>('GET', '/account/llm-config')
+}
+
+// 保存会覆盖整组配置，所以每次保存都要重新提交 Key。响应不含 Key。
+export async function saveModelConfig(input: ModelConfigInput): Promise<ModelConfig> {
+  const saved = await request<Omit<ModelConfig, 'hasKey'>>('PUT', '/account/llm-config', input)
+  return { ...saved, hasKey: true }
+}

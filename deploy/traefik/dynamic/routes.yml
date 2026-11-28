@@ -1,0 +1,115 @@
+# 统一入口路由。由 traefik 文件 provider 加载，保存即生效。
+#
+# 浏览器路径 /v1/<前缀>/<路径> 转为下游 /internal/<前缀>/<路径>。
+# 需要鉴权的路由先经 forward-auth 调 iam 的 /internal/iam/verify。
+# 通过后 iam 在响应头里返回身份，traefik 复制到转发请求上。
+#
+# 后端服务当前以宿主机进程运行，traefik 通过 host.docker.internal 访问。
+# 客户端传入的身份头在两处被删除：路由前的 strip-identity 与 forward-auth 之后的覆盖。
+# 下游只信任 traefik 写入的身份头，并校验 X-Internal-Secret。
+#
+# X-Internal-Secret 由环境变量 ST_INTERNAL_SECRET 提供，不写入本文件。
+
+http:
+  middlewares:
+    # 删除客户端伪造的身份头与内部密钥头。所有路由共用。
+    strip-identity:
+      headers:
+        customRequestHeaders:
+          X-User-Id: ""
+          X-Username: ""
+          X-Roles: ""
+          X-Internal-Secret: ""
+
+    # 由 traefik 注入内部密钥。必须排在 forward-auth 之前：forward-auth 调 iam 时要带上它。
+    # 排序：strip-identity（清除客户端的身份头与密钥头）→ internal-secret（设置密钥）→ forward-auth → to-internal。
+    internal-secret:
+      headers:
+        customRequestHeaders:
+          X-Internal-Secret: '{{ env "ST_INTERNAL_SECRET" }}'
+
+    # ForwardAuth：调 iam 校验 JWT。通过后把 iam 返回的身份复制到请求上。
+    forward-auth:
+      forwardAuth:
+        address: "http://host.docker.internal:8883/internal/iam/verify"
+        # X-Internal-Secret 必须列在这里，ForwardAuth 才会把 internal-secret 设置的值发给 iam。
+        # 安全性依赖 strip-identity：它先清除客户端传入的同名头，所以这里能转发的只有 traefik 自己设置的值。
+        authRequestHeaders:
+          - Authorization
+          - X-Internal-Secret
+        authResponseHeaders:
+          - X-User-Id
+          - X-Username
+          - X-Roles
+
+    # 将 /v1 前缀换成 /internal，得到下游路径。
+    to-internal:
+      replacePathRegex:
+        regex: "^/v1/(.*)"
+        replacement: "/internal/$1"
+
+  routers:
+    # iam 登录：不鉴权，直接转给 iam。
+    iam-login:
+      rule: "Path(`/v1/iam/login`)"
+      entryPoints: [web]
+      priority: 100
+      service: iam
+      middlewares: [strip-identity, internal-secret, to-internal]
+
+    # 注册：不鉴权，直接转给 account_center。
+    account-register:
+      rule: "Path(`/v1/account/auth/register`)"
+      entryPoints: [web]
+      priority: 100
+      service: account_center
+      middlewares: [strip-identity, internal-secret, to-internal]
+
+    # 浏览器可用的自选股接口：鉴权后转给 account_center。只放行列出的路径，
+    # 其余 /v1/account/* 不建路由（404）。auth/verify、users/{id}、llm-config/effective 只供内网调用。
+    account:
+      rule: "PathPrefix(`/v1/account/watchlist`)"
+      entryPoints: [web]
+      service: account_center
+      middlewares: [strip-identity, internal-secret, forward-auth, to-internal]
+
+    # 用户自己的模型配置：读取（不含 Key）与保存（Key 加密后存储）。
+    # 使用精确路径匹配，/v1/account/llm-config/effective 仍不对浏览器开放。
+    account-llm-config:
+      rule: "Path(`/v1/account/llm-config`)"
+      entryPoints: [web]
+      service: account_center
+      middlewares: [strip-identity, internal-secret, forward-auth, to-internal]
+
+    # 行情与新闻。只放行浏览器需要的两组接口。任务接口（/internal/jobs，回填与日更）
+    # 与 /v1/market/jobs 不建路由，只供内网调用，待管理员功能设计后再开放。
+    market:
+      rule: "PathPrefix(`/v1/market/stocks`) || PathPrefix(`/v1/market/news`)"
+      entryPoints: [web]
+      service: ingest
+      middlewares: [strip-identity, internal-secret, forward-auth, to-internal]
+
+    # 智能分析会话与运行。只放行会话、运行及 SSE 事件流。healthz 不对浏览器开放。
+    agent:
+      rule: "PathPrefix(`/v1/agent/conversations`) || PathPrefix(`/v1/agent/runs`)"
+      entryPoints: [web]
+      service: agent
+      middlewares: [strip-identity, internal-secret, forward-auth, to-internal]
+
+  services:
+    iam:
+      loadBalancer:
+        servers:
+          - url: "http://host.docker.internal:8883"
+    account_center:
+      loadBalancer:
+        servers:
+          - url: "http://host.docker.internal:8881"
+    ingest:
+      loadBalancer:
+        servers:
+          - url: "http://host.docker.internal:8101"
+    agent:
+      loadBalancer:
+        servers:
+          - url: "http://host.docker.internal:8102"

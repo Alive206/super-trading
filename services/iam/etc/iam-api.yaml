@@ -1,0 +1,14 @@
+Name: iam-api
+Host: 0.0.0.0
+Port: 8883
+DSN: ${ST_DSN}
+Auth:
+  AccessSecret: ${ST_JWT_SECRET}
+  AccessExpire: 86400
+# 与 traefik 共享。/internal/* 请求必须携带，不匹配返回 401。
+InternalSecret: ${ST_INTERNAL_SECRET}
+Etcd:
+  Endpoints:
+    - ${ST_ETCD_ENDPOINTS}
+  Key: /super-trading/iam
+  Advertise: ${ST_IAM_ADVERTISE}

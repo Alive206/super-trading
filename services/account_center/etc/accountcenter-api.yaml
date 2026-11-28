@@ -1,0 +1,13 @@
+Name: account_center-api
+Host: 0.0.0.0
+Port: 8881
+DSN: ${ST_DSN}
+# 模型 API Key 的 AES-256-GCM 主密钥，32 字节随机值（base64）。缺失或长度不对时拒绝启动。
+ConfigSecret: ${ST_CONFIG_SECRET}
+# 内网共享密钥。缺失时所有 /internal/* 请求都会被拒绝。
+InternalSecret: ${ST_INTERNAL_SECRET}
+Etcd:
+  Endpoints:
+    - ${ST_ETCD_ENDPOINTS}
+  Key: /super-trading/account_center
+  Advertise: ${ST_ACCOUNT_CENTER_ADVERTISE}
