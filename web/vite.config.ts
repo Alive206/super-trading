@@ -3,8 +3,8 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
-// 浏览器入口是 traefik（宿主机 8880），gateway 已移出请求链路。
-const proxy = { '/v1': 'http://127.0.0.1:8880' }
+// 开发时将 API 请求转发到远端 traefik。
+const proxy = { '/v1': 'http://10.8.8.45:8880' }
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
@@ -14,7 +14,7 @@ export default defineConfig({
     },
   },
   server: {
-    port: 5173,
+    port: 6666,
     strictPort: true,
     proxy,
   },

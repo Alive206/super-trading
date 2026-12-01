@@ -1,0 +1,158 @@
+.stock-chart {
+  display: flex;
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  outline: none;
+  background: #141414;
+}
+.drawing-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  flex: 0 0 37px;
+  gap: 3px;
+  padding: 5px 3px;
+  border-right: 1px solid var(--border);
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.drawing-rail .icon-button {
+  width: 29px;
+  height: 29px;
+  min-height: 29px;
+  padding: 6px;
+}
+.drawing-rail .icon-button svg {
+  width: 17px;
+  height: 17px;
+}
+.drawing-rail .icon-button.active,
+.drawing-rail .icon-button[aria-pressed="true"] {
+  color: #d7a64a;
+  background: #d7a64a12;
+}
+.drawing-group {
+  position: relative;
+}
+.drawing-rail .group-chevron {
+  position: absolute;
+  right: 0;
+  bottom: 1px;
+  width: 8px !important;
+  height: 8px !important;
+  color: #777;
+}
+.drawing-rail-divider {
+  flex-shrink: 0;
+  height: 1px;
+  width: 21px;
+  background: var(--border);
+  margin: 3px 0;
+}
+.drawing-rail-spacer {
+  flex: 1;
+  min-height: 6px;
+}
+.stock-chart-main {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+}
+.stock-chart-canvas {
+  width: 100%;
+  height: 100%;
+}
+.drawing-properties {
+  position: absolute;
+  top: 8px;
+  right: 10px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px 6px;
+  border: 1px solid #ffffff0d;
+  border-radius: 6px;
+  background: #242424;
+  box-shadow: 0 3px 12px #00000025;
+  max-width: calc(100% - 20px);
+  flex-wrap: wrap;
+}
+.drawing-properties-name {
+  font-size: 11px;
+  color: #aaa;
+  margin: 0 5px;
+}
+.drawing-properties .icon-button {
+  width: 25px;
+  height: 25px;
+}
+.drawing-properties .icon-button svg {
+  width: 14px;
+  height: 14px;
+}
+.drawing-properties .app-select {
+  font-size: 11px;
+  padding: 0 4px;
+  gap: 3px;
+}
+.drawing-color {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 25px;
+  height: 25px;
+  overflow: hidden;
+  cursor: pointer;
+}
+.drawing-color > span {
+  width: 15px;
+  height: 4px;
+  border-radius: 1px;
+}
+.drawing-color input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+  padding: 0;
+  border: 0;
+}
+.drawing-status {
+  position: absolute;
+  left: 62px;
+  bottom: 27px;
+  z-index: 4;
+  pointer-events: none;
+  font-size: 10px;
+  color: #aaa;
+  max-width: calc(100% - 75px);
+}
+.drawing-status > span:not(:empty) {
+  display: inline-block;
+  padding: 4px 6px;
+  border-radius: 4px;
+  background: #202020e8;
+}
+.drawing-object-color {
+  width: 14px;
+  height: 3px;
+  flex-shrink: 0;
+}
+.chart-loading-overlay {
+  position: absolute;
+  right: 12px;
+  bottom: 8px;
+  padding: 5px 8px;
+  background: #252525;
+  color: #aaa;
+  border-radius: 4px;
+  font-size: 11px;
+  pointer-events: none;
+}

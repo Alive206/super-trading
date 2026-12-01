@@ -1,6 +1,14 @@
-export const UNAUTHORIZED_EVENT = 'st:unauthorized'
+import axios from 'axios'
+import { APIRequest } from '@/utils/request'
+import {
+  clearAuthSession,
+  getAuthToken,
+  saveAuthSession,
+  UNAUTHORIZED_EVENT,
+} from '@/utils/auth'
 
-const TOKEN_KEY = 'st_token'
+export { UNAUTHORIZED_EVENT }
+
 const USERNAME_KEY = 'st_username'
 
 export type Period = 'day' | 'week' | 'month'
@@ -28,12 +36,6 @@ export interface Bar {
   amount: number
 }
 
-interface Envelope<T> {
-  code: number
-  msg: string
-  data: T
-}
-
 export class ApiError extends Error {
   status: number
   code: number
@@ -53,52 +55,39 @@ export function errorMessage(err: unknown): string {
 }
 
 export function loadSession(): Session | null {
-  const token = localStorage.getItem(TOKEN_KEY)
+  const token = getAuthToken()
   const username = localStorage.getItem(USERNAME_KEY)
   return token && username ? { token, username } : null
 }
 
 export function saveSession({ token, username }: Session) {
-  localStorage.setItem(TOKEN_KEY, token)
-  localStorage.setItem(USERNAME_KEY, username)
+  saveAuthSession(token, username)
 }
 
 export function clearSession() {
-  localStorage.removeItem(TOKEN_KEY)
-  localStorage.removeItem(USERNAME_KEY)
+  clearAuthSession()
 }
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const token = localStorage.getItem(TOKEN_KEY)
-  const headers: Record<string, string> = {}
-  if (token) {
-    headers.Authorization = `Bearer ${token}`
-  }
-  if (body !== undefined) {
-    headers['Content-Type'] = 'application/json'
-  }
-
-  let res: Response
   try {
-    res = await fetch(`/v1${path}`, {
+    return await APIRequest<T>({
       method,
-      headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
+      url: path,
+      data: body,
     })
-  } catch {
-    throw new ApiError(0, -1, '无法连接服务器')
+  } catch (err) {
+    if (err instanceof ApiError) throw err
+    if (axios.isAxiosError(err)) {
+      const status = err.response?.status ?? 0
+      const payload = err.response?.data as { code?: number; msg?: string } | undefined
+      throw new ApiError(status, payload?.code ?? -1, payload?.msg || (status ? `请求失败（${status}）` : '无法连接服务器'))
+    }
+    if (err instanceof Error && 'code' in err) {
+      const apiErr = err as Error & { code?: number; status?: number }
+      throw new ApiError(apiErr.status ?? 0, apiErr.code ?? -1, apiErr.message || '请求失败')
+    }
+    throw new ApiError(0, -1, '请求失败，请稍后重试')
   }
-
-  if (res.status === 401) {
-    clearSession()
-    window.dispatchEvent(new Event(UNAUTHORIZED_EVENT))
-  }
-
-  const env: Envelope<T> | null = await res.json().catch(() => null)
-  if (!res.ok || !env || env.code !== 0) {
-    throw new ApiError(res.status, env?.code ?? -1, env?.msg || `请求失败（${res.status}）`)
-  }
-  return env.data
 }
 
 export async function register(username: string, password: string): Promise<void> {
@@ -135,10 +124,14 @@ export async function syncStock(symbol: string): Promise<void> {
   await request('POST', `/market/stocks/${encodeURIComponent(symbol)}/sync`)
 }
 
-export async function getBars(symbol: string, period: Period, adjust: Adjust): Promise<Bar[]> {
-  const params = new URLSearchParams({ period, adjust, limit: '500' })
+export async function getBars(symbol: string, period: Period, adjust: Adjust, limit = 500): Promise<Bar[]> {
+  return (await getBarResult(symbol, period, adjust, limit)).bars
+}
+
+export async function getBarResult(symbol: string, period: Period, adjust: Adjust, limit = 500): Promise<{ bars: Bar[]; adjusted: boolean }> {
+  const params = new URLSearchParams({ period, adjust, limit: String(limit) })
   const path = `/market/stocks/${encodeURIComponent(symbol)}/bars?${params.toString()}`
-  return (await request<{ bars: Bar[] }>('GET', path)).bars
+  return request<{ bars: Bar[]; adjusted: boolean }>('GET', path)
 }
 
 // ---- 智能分析（agent）----
@@ -231,7 +224,7 @@ export function streamRunEvents(
   lastEventId = 0,
 ): { stop: () => void; done: Promise<void> } {
   const controller = new AbortController()
-  const token = localStorage.getItem(TOKEN_KEY)
+  const token = getAuthToken()
   const headers: Record<string, string> = { Accept: 'text/event-stream' }
   if (token) headers.Authorization = `Bearer ${token}`
   if (lastEventId > 0) headers['Last-Event-ID'] = String(lastEventId)
@@ -242,8 +235,7 @@ export function streamRunEvents(
       signal: controller.signal,
     })
     if (res.status === 401) {
-      clearSession()
-      window.dispatchEvent(new Event(UNAUTHORIZED_EVENT))
+      clearAuthSession()
       return
     }
     if (!res.ok || !res.body) throw new ApiError(res.status, -1, '事件流不可用')
