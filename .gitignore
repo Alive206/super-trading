@@ -23,6 +23,18 @@ bin/
 # web
 web/node_modules/
 web/dist/
+*.tsbuildinfo
+
+# Local UI design drafts, screenshots and verification artifacts
+/web/public/design-directions/
+/web/qa/
+/web/qa-*.png
+/web/qa-*.jpg
+/web/qa-*.jpeg
+/web/qa-*.webp
+/design-qa.md
+/web/test-results/
+/web/playwright-report/
 
 # data cache (Parquet 等)
 data/
