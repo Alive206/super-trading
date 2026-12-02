@@ -8,6 +8,7 @@ import (
 
 	account "super-trading/services/account_center/internal/handler/account"
 	llmconfig "super-trading/services/account_center/internal/handler/llmconfig"
+	profile "super-trading/services/account_center/internal/handler/profile"
 	realtime "super-trading/services/account_center/internal/handler/realtime"
 	watchlist "super-trading/services/account_center/internal/handler/watchlist"
 	"super-trading/services/account_center/internal/svc"
@@ -53,6 +54,37 @@ func RegisterHandlers(server *rest.Server, serverCtx *svc.ServiceContext) {
 				Method:  http.MethodGet,
 				Path:    "/llm-config/effective",
 				Handler: llmconfig.EffectiveLLMConfigHandler(serverCtx),
+			},
+		},
+		rest.WithPrefix("/internal/account"),
+	)
+
+	server.AddRoutes(
+		[]rest.Route{
+			{
+				Method:  http.MethodPost,
+				Path:    "/auth/email/verify",
+				Handler: profile.VerifyEmailHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodGet,
+				Path:    "/notification-contact",
+				Handler: profile.NotificationContactHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodGet,
+				Path:    "/profile",
+				Handler: profile.GetProfileHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodPut,
+				Path:    "/profile/email",
+				Handler: profile.SetEmailHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodPost,
+				Path:    "/profile/email/resend",
+				Handler: profile.ResendEmailHandler(serverCtx),
 			},
 		},
 		rest.WithPrefix("/internal/account"),

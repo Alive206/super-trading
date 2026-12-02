@@ -4,14 +4,16 @@ type (
 	RegisterReq {
 		Username string `json:"username"`
 		Password string `json:"password"`
+		Email    string `json:"email,optional"`
 	}
 	RegisterResp {
 		UserId   int64  `json:"userId"`
 		Username string `json:"username"`
 	}
 	VerifyCredentialReq {
-		Username string `json:"username"`
-		Password string `json:"password"`
+		Username   string `json:"username,optional"`
+		Identifier string `json:"identifier,optional"`
+		Password   string `json:"password"`
 	}
 	VerifyCredentialResp {
 		UserId   int64  `json:"userId"`

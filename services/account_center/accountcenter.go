@@ -10,6 +10,7 @@ import (
 	"super-trading/pkg/response"
 	"super-trading/services/account_center/internal/config"
 	"super-trading/services/account_center/internal/handler"
+	"super-trading/services/account_center/internal/logic/profile"
 	"super-trading/services/account_center/internal/svc"
 
 	"github.com/zeromicro/go-zero/core/conf"
@@ -39,6 +40,9 @@ func main() {
 	server.Use(internalauth.Middleware(c.InternalSecret))
 
 	ctx := svc.NewServiceContext(c)
+	mailCtx, cancelMail := context.WithCancel(context.Background())
+	defer cancelMail()
+	go profile.RunEmailOutbox(mailCtx, ctx)
 	defer ctx.DB.Close()
 	defer ctx.Realtime.Close()
 	handler.RegisterHandlers(server, ctx)

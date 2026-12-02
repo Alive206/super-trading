@@ -48,6 +48,13 @@ class UserClient:
     def __init__(self, client: ServiceClient) -> None:
         self._client = client
 
+    async def notification_contact(self, user_id: int, request_id: str) -> dict[str, Any]:
+        data = await self._client.get("/internal/account/notification-contact",
+                                      headers=_headers(user_id, request_id))
+        if not isinstance(data, dict):
+            raise UserConfigInvalid("invalid notification contact")
+        return data
+
     async def effective_llm_config(self, user_id: int, request_id: str) -> LLMConfig:
         try:
             data = await self._client.get(

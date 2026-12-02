@@ -20,6 +20,14 @@ type EffectiveLLMConfigResp struct {
 	Source    string `json:"source"`
 }
 
+type EmailActionResp struct {
+	Message string `json:"message"`
+}
+
+type EmailVerifyReq struct {
+	Token string `json:"token"`
+}
+
 type GetUserLLMConfigReq struct {
 	UserId int64 `header:"X-User-Id"`
 }
@@ -40,6 +48,19 @@ type GetUserReq struct {
 type GetUserResp struct {
 	UserId   int64  `json:"userId"`
 	Username string `json:"username"`
+}
+
+type ProfileReq struct {
+	UserId int64 `header:"X-User-Id"`
+}
+
+type ProfileResp struct {
+	Username      string `json:"username"`
+	Email         string `json:"email"`
+	PendingEmail  string `json:"pendingEmail"`
+	EmailVerified bool   `json:"emailVerified"`
+	EmailVersion  int64  `json:"emailVersion"`
+	MailAvailable bool   `json:"mailAvailable"`
 }
 
 type RealtimeConnectReq struct {
@@ -77,6 +98,7 @@ type RealtimeTicketResp struct {
 type RegisterReq struct {
 	Username string `json:"username"`
 	Password string `json:"password"`
+	Email    string `json:"email,optional"`
 }
 
 type RegisterResp struct {
@@ -92,6 +114,12 @@ type RemoveWatchReq struct {
 type ReorderWatchReq struct {
 	UserId  int64    `header:"X-User-Id"`
 	Symbols []string `json:"symbols"`
+}
+
+type SetEmailReq struct {
+	UserId   int64  `header:"X-User-Id"`
+	Email    string `json:"email"`
+	Password string `json:"password"`
 }
 
 type SetUserLLMConfigReq struct {
@@ -117,8 +145,9 @@ type UpdateWatchReq struct {
 }
 
 type VerifyCredentialReq struct {
-	Username string `json:"username"`
-	Password string `json:"password"`
+	Username   string `json:"username,optional"`
+	Identifier string `json:"identifier,optional"`
+	Password   string `json:"password"`
 }
 
 type VerifyCredentialResp struct {

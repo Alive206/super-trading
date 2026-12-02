@@ -3,6 +3,7 @@ package svc
 import (
 	"context"
 	"fmt"
+	"super-trading/pkg/mailer"
 
 	"super-trading/services/account_center/internal/config"
 	"super-trading/services/account_center/internal/domain"
@@ -16,6 +17,7 @@ type ServiceContext struct {
 	// ConfigKey 是模型 API Key 的 AES-256 主密钥，启动时校验长度，不合法则拒绝启动。
 	ConfigKey []byte
 	Realtime  *domain.RealtimeHub
+	Mail      *mailer.Sender
 }
 
 func NewServiceContext(c config.Config) *ServiceContext {
@@ -33,5 +35,6 @@ func NewServiceContext(c config.Config) *ServiceContext {
 		DB:        pool,
 		ConfigKey: key,
 		Realtime:  domain.NewRealtimeHub(),
+		Mail:      mailer.FromEnv(),
 	}
 }

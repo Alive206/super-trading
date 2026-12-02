@@ -12,6 +12,11 @@
 
 http:
   middlewares:
+    auth-rate-limit:
+      rateLimit:
+        average: 10
+        burst: 20
+        period: 1m
     # 删除客户端伪造的身份头与内部密钥头。所有路由共用。
     strip-identity:
       headers:
@@ -49,6 +54,21 @@ http:
         replacement: "/internal/$1"
 
   routers:
+    account-email-verify:
+      rule: 'Path(`/v1/account/auth/email/verify`)'
+      entryPoints: [web]
+      service: account_center
+      middlewares: [auth-rate-limit, strip-identity, internal-secret, to-internal]
+    account-profile:
+      rule: 'Path(`/v1/account/profile`) || Path(`/v1/account/profile/email`) || Path(`/v1/account/profile/email/resend`)'
+      entryPoints: [web]
+      service: account_center
+      middlewares: [auth-rate-limit, strip-identity, internal-secret, forward-auth, to-internal]
+    agent-strategies:
+      rule: 'Path(`/v1/agent/strategy-drafts`) || PathRegexp(`^/v1/agent/strategy-drafts/[0-9]+(/events)?$`) || Path(`/v1/agent/strategies`) || PathRegexp(`^/v1/agent/strategies/[0-9]+(/runs(/[0-9]+)?)?$`) || Path(`/v1/agent/notifications`) || Path(`/v1/agent/notifications/events`) || Path(`/v1/agent/notifications/read-all`) || PathRegexp(`^/v1/agent/notifications/[0-9]+$`)'
+      entryPoints: [web]
+      service: agent
+      middlewares: [strip-identity, internal-secret, forward-auth, to-internal]
     account-realtime-ticket:
       rule: 'Path(`/v1/account/realtime/ticket`)'
       entryPoints: [web]
@@ -71,7 +91,7 @@ http:
       entryPoints: [web]
       priority: 100
       service: iam
-      middlewares: [strip-identity, internal-secret, to-internal]
+      middlewares: [auth-rate-limit, strip-identity, internal-secret, to-internal]
 
     # 注册：不鉴权，直接转给 account_center。
     account-register:
@@ -79,7 +99,7 @@ http:
       entryPoints: [web]
       priority: 100
       service: account_center
-      middlewares: [strip-identity, internal-secret, to-internal]
+      middlewares: [auth-rate-limit, strip-identity, internal-secret, to-internal]
 
     # 浏览器可用的自选股接口：鉴权后转给 account_center。只放行列出的路径，
     # 其余 /v1/account/* 不建路由（404）。auth/verify、users/{id}、llm-config/effective 只供内网调用。

@@ -34,6 +34,17 @@ def message_text(content: Any) -> str:
     return ""
 
 
+def assessment_numbers(item: dict[str, Any]) -> dict[str, float]:
+    values: dict[str, float] = {}
+    for key in ("left", "right", "previousLeft", "previousRight"):
+        if item.get(key) is not None:
+            values[key] = float(item[key])
+    for index, child in enumerate(item.get("children", [])):
+        values.update({f"{index}.{key}": value
+                       for key, value in assessment_numbers(child).items()})
+    return values
+
+
 class AgentState(TypedDict, total=False):
     question: str
     symbols: list[str]
@@ -84,9 +95,19 @@ async def prepare(state: AgentState, runtime: Runtime[RunContext]) -> dict[str, 
         node="prepare",
         result={"historyMessages": len(messages) - 1, "symbols": sorted(ctx.allowed_symbols)},
     )
+    initial_evidence: list[dict[str, Any]] = []
+    if ctx.strategy_assessment:
+        for item in ctx.strategy_assessment.get("items", []):
+            if item.get("dataDate") and not item.get("missing"):
+                initial_evidence.append({
+                    "id": f"E{len(initial_evidence) + 1}", "kind": "technical",
+                    "symbol": item["symbol"], "source": "ingest日线 / 策略规则计算",
+                    "text": json.dumps(item, ensure_ascii=False),
+                    "published": item["dataDate"], "numbers": assessment_numbers(item), "url": None,
+                })
     return {
         "messages": messages,
-        "evidence": [],
+        "evidence": initial_evidence,
         "coverage": {},
         "notes": [],
         "chart_ids": [],
@@ -104,8 +125,14 @@ def model_input(state: AgentState, ctx: RunContext, closing: bool) -> list[BaseM
         "evidence": state.get("evidence", []),
         "missing": state.get("notes", []),
         "remainingToolCalls": max(0, ctx.max_tool_calls - state.get("tool_calls", 0)),
+        "strategyAssessment": ctx.strategy_assessment,
     }
     content = REACT_PROMPT + "\n本轮可信上下文：\n" + json.dumps(context, ensure_ascii=False)
+    if ctx.strategy_assessment is not None:
+        content += (
+            "\n策略条件由程序计算，必须按strategyAssessment原样解释，不得覆盖条件状态。"
+            "后台图表只代表已计算，不能宣称浏览器已绘制。"
+        )
     if closing:
         content += "\n研究预算已用尽，不得调用工具。根据已有证据给出答案或说明数据缺失。"
     return [SystemMessage(content=content), *state.get("messages", [])]

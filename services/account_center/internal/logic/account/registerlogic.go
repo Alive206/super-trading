@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"super-trading/pkg/response"
+	"super-trading/services/account_center/internal/domain"
+	"super-trading/services/account_center/internal/logic/profile"
 	"super-trading/services/account_center/internal/svc"
 	"super-trading/services/account_center/internal/types"
 
@@ -31,8 +33,16 @@ func NewRegisterLogic(ctx context.Context, svcCtx *svc.ServiceContext) *Register
 
 func (l *RegisterLogic) Register(req *types.RegisterReq) (*types.RegisterResp, error) {
 	username := strings.TrimSpace(req.Username)
-	if len(username) < 3 || len(username) > 32 {
+	if len(username) < 3 || len(username) > 32 || strings.Contains(username, "@") {
 		return nil, response.NewCodeError(http.StatusBadRequest, response.CodeBadRequest, "用户名长度须为 3 到 32 个字符")
+	}
+	if req.Email != "" {
+		if _, valid := domain.NormalizeEmail(req.Email); !valid {
+			return nil, response.NewCodeError(400, 40000, "邮箱格式错误")
+		}
+		if !l.svcCtx.Mail.Available() {
+			return nil, response.NewCodeError(400, 40000, "邮件服务尚未配置，可先不填写邮箱")
+		}
 	}
 	if len(req.Password) < 8 || len(req.Password) > 72 {
 		return nil, response.NewCodeError(http.StatusBadRequest, response.CodeBadRequest, "密码长度须为 8 到 72 个字符")
@@ -44,7 +54,12 @@ func (l *RegisterLogic) Register(req *types.RegisterReq) (*types.RegisterResp, e
 	}
 
 	var userID int64
-	err = l.svcCtx.DB.QueryRow(l.ctx,
+	tx, err := l.svcCtx.DB.Begin(l.ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(l.ctx)
+	err = tx.QueryRow(l.ctx,
 		`INSERT INTO account_user (username, password_hash) VALUES ($1, $2) RETURNING id`,
 		username, string(hash),
 	).Scan(&userID)
@@ -53,6 +68,14 @@ func (l *RegisterLogic) Register(req *types.RegisterReq) (*types.RegisterResp, e
 			return nil, ErrUsernameTaken
 		}
 
+		return nil, err
+	}
+	if req.Email != "" {
+		if err = profile.QueueEmail(l.ctx, l.svcCtx, tx, userID, req.Email); err != nil {
+			return nil, err
+		}
+	}
+	if err = tx.Commit(l.ctx); err != nil {
 		return nil, err
 	}
 	return &types.RegisterResp{UserId: userID, Username: username}, nil

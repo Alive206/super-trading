@@ -1,4 +1,5 @@
-import { Home, ArrowLeft } from "lucide-react";
+import { Home, ArrowLeft, ListChecks } from "lucide-react";
+import { NotificationLink } from "./NotificationLink";
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { AppMenu } from "./AppMenu";
 import { IconButton } from "./IconButton";
@@ -22,6 +23,8 @@ export function AppShell({
         <Link to={home} aria-label="首页" className="home-button">
           <Home />
         </Link>
+        <Link to="/strategies" aria-label="策略" className="home-button mt-2"><ListChecks/></Link>
+        <NotificationLink/>
         <span className="flex-1" />
         <AppMenu
           label="用户菜单"
@@ -36,7 +39,7 @@ export function AppShell({
               onSelect: () => navigate("/settings"),
             },
             {
-              label: "模型配置",
+              label: "设置",
               onSelect: () => navigate("/settings"),
             },
             {
@@ -53,7 +56,7 @@ export function AppShell({
             <IconButton label="返回工作台" onClick={() => navigate(home)}>
               <ArrowLeft />
             </IconButton>
-            <span>模型配置</span>
+            <span>设置</span>
           </div>
         )}
         <Outlet />

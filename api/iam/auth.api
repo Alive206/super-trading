@@ -2,8 +2,9 @@ syntax = "v1"
 
 type (
 	LoginReq {
-		Username string `json:"username"`
-		Password string `json:"password"`
+		Username   string `json:"username,optional"`
+		Identifier string `json:"identifier,optional"`
+		Password   string `json:"password"`
 	}
 	LoginResp {
 		Token     string `json:"token"`

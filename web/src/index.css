@@ -2,6 +2,7 @@
 @import "./styles/common.css";
 @import "./styles/chart.css";
 @import "./styles/auth.css";
+@import "./styles/features.css";
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);

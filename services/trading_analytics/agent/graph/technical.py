@@ -101,7 +101,10 @@ async def chart(state: TechnicalState, runtime: Runtime[TechnicalContext]) -> di
 async def receipt(state: TechnicalState, runtime: Runtime[TechnicalContext]) -> dict[str, Any]:
     ctx = runtime.context
     step(ctx, "receipt", "running", "等待浏览器报告绘图状态")
-    status = "已计算，未启用浏览器图表回执"
+    status = (
+        "后台计算完成，图表待用户打开报告后渲染"
+        if ctx.run.execution_mode == "background" else "已计算，未启用浏览器图表回执"
+    )
     if ctx.run.chart_feedback is not None:
         try:
             status = await asyncio.wait_for(
@@ -109,7 +112,7 @@ async def receipt(state: TechnicalState, runtime: Runtime[TechnicalContext]) -> 
             )
         except TimeoutError:
             status = "浏览器回执超时，仅使用计算结果"
-    success = "已应用" in status or "已渲染" in status
+    success = ctx.run.execution_mode == "background" or "已应用" in status or "已渲染" in status
     step(
         ctx,
         "receipt",

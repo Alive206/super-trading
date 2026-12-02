@@ -1,0 +1,47 @@
+syntax = "v1"
+
+type (
+	ProfileReq {
+		UserId int64 `header:"X-User-Id"`
+	}
+	ProfileResp {
+		Username      string `json:"username"`
+		Email         string `json:"email"`
+		PendingEmail  string `json:"pendingEmail"`
+		EmailVerified bool   `json:"emailVerified"`
+		EmailVersion  int64  `json:"emailVersion"`
+		MailAvailable bool   `json:"mailAvailable"`
+	}
+	SetEmailReq {
+		UserId   int64  `header:"X-User-Id"`
+		Email    string `json:"email"`
+		Password string `json:"password"`
+	}
+	EmailVerifyReq {
+		Token string `json:"token"`
+	}
+	EmailActionResp {
+		Message string `json:"message"`
+	}
+)
+
+@server (
+	prefix: /internal/account
+	group:  profile
+)
+service account_center-api {
+	@handler getProfile
+	get /profile (ProfileReq) returns (ProfileResp)
+
+	@handler notificationContact
+	get /notification-contact (ProfileReq) returns (ProfileResp)
+
+	@handler setEmail
+	put /profile/email (SetEmailReq) returns (EmailActionResp)
+
+	@handler resendEmail
+	post /profile/email/resend (ProfileReq) returns (EmailActionResp)
+
+	@handler verifyEmail
+	post /auth/email/verify (EmailVerifyReq) returns (EmailActionResp)
+}

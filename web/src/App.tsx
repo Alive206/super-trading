@@ -18,6 +18,10 @@ import { AppShell } from "./components/common/AppShell";
 import { TooltipProvider } from "./components/ui/tooltip";
 const HomePage = lazy(() => import("./pages/home"));
 const SettingsPage = lazy(() => import("./pages/settings"));
+const StrategiesPage = lazy(() => import("./pages/strategies"));
+const StrategyReportPage = lazy(() => import("./pages/strategy-report"));
+const NotificationsPage = lazy(() => import("./pages/notifications"));
+const VerifyEmailPage = lazy(() => import("./pages/verify-email"));
 
 function AppRoutes() {
   const [session, setSession] = useState<Session | null>(loadSession);
@@ -47,6 +51,7 @@ function AppRoutes() {
 
   return (
     <Routes>
+      <Route path="/verify-email" element={<VerifyEmailPage/>}/>
       <Route
         path="/login"
         element={
@@ -68,6 +73,10 @@ function AppRoutes() {
       >
         <Route path="/home" element={<HomePage />} />
         <Route path="/settings" element={<SettingsPage />} />
+        <Route path="/strategies" element={<StrategiesPage/>}/>
+        <Route path="/strategies/:id" element={<StrategiesPage/>}/>
+        <Route path="/strategies/:id/runs/:runId" element={<StrategyReportPage/>}/>
+        <Route path="/notifications" element={<NotificationsPage/>}/>
       </Route>
       <Route
         path="*"

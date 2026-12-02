@@ -1,0 +1,231 @@
+from __future__ import annotations
+
+import re
+from datetime import datetime, timedelta
+from decimal import Decimal, InvalidOperation
+from typing import Any, Literal
+from zoneinfo import ZoneInfo
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from agent.tools.indicators import Bar
+
+SHANGHAI = ZoneInfo("Asia/Shanghai")
+SYMBOL = re.compile(r"^[0-9]{6}\.(SH|SZ|BJ)$")
+
+
+class Expression(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    op: (
+        Literal["and", "or", "gt", "gte", "lt", "lte", "cross_above", "cross_below", "mul"] | None
+    ) = None
+    args: list[Expression] = Field(default_factory=list, max_length=8)
+    left: Expression | None = None
+    right: Expression | None = None
+    field: Literal["open", "high", "low", "close", "volume"] | None = None
+    indicator: Literal["SMA"] | None = None
+    window: int = Field(default=1, ge=1, le=120)
+    lag: int = Field(default=0, ge=0, le=5)
+    constant: str | None = None
+
+    @model_validator(mode="after")
+    def shape(self) -> Expression:
+        if sum([self.op is not None, self.field is not None, self.constant is not None]) != 1:
+            raise ValueError("表达式必须为运算、字段或常数之一")
+        if self.op:
+            if (
+                self.field
+                or self.indicator
+                or self.constant is not None
+                or self.lag
+                or self.window != 1
+            ):
+                raise ValueError("运算节点不能包含数值字段")
+            if self.op in {"and", "or", "mul"}:
+                if not self.args or self.left or self.right:
+                    raise ValueError("逻辑/乘法运算需要args")
+                if self.op == "mul" and len(self.args) != 2:
+                    raise ValueError("乘法需要两个参数")
+            elif not self.left or not self.right or self.args:
+                raise ValueError("比较运算需要left/right")
+        elif self.args or self.left or self.right:
+            raise ValueError("数值节点不能包含子节点")
+        if self.constant is not None:
+            try:
+                value = Decimal(self.constant)
+            except InvalidOperation as exc:
+                raise ValueError("常数格式错误") from exc
+            if not value.is_finite() or abs(value) > Decimal("1000000000000"):
+                raise ValueError("常数超出范围")
+            if self.indicator or self.lag or self.window != 1:
+                raise ValueError("常数不能带指标")
+        if self.field and not self.indicator and self.window != 1:
+            raise ValueError("周期参数需要SMA指标")
+        return self
+
+
+class Universe(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    type: Literal["fixed", "watchlist"] = "fixed"
+    symbols: list[str] = Field(default_factory=list, max_length=5)
+
+    @model_validator(mode="after")
+    def valid(self) -> Universe:
+        if self.type == "fixed" and not self.symbols:
+            raise ValueError("请指定标的")
+        if self.type == "watchlist" and self.symbols:
+            raise ValueError("自选股范围不能同时指定固定标的")
+        if len(set(self.symbols)) != len(self.symbols) or any(
+            not SYMBOL.fullmatch(s) for s in self.symbols
+        ):
+            raise ValueError("标的代码不合法或重复")
+        return self
+
+
+def check_tree(node: Expression, depth: int = 0) -> tuple[str, int, int]:
+    if depth > 6:
+        raise ValueError("策略规则嵌套过深")
+    if not node.op:
+        return "number", node.window + node.lag, 1
+    children = node.args or [c for c in (node.left, node.right) if c is not None]
+    kinds, samples, counts = [], [], []
+    for child in children:
+        assert child is not None
+        kind, sample, count = check_tree(child, depth + 1)
+        kinds.append(kind)
+        samples.append(sample)
+        counts.append(count)
+    expected = "boolean" if node.op in {"and", "or"} else "number"
+    if any(kind != expected for kind in kinds):
+        raise ValueError("规则条件与数值表达式类型不匹配")
+    count = 1 + sum(counts)
+    if count > 40:
+        raise ValueError("策略规则超过40个节点")
+    return (
+        "number" if node.op == "mul" else "boolean",
+        max(samples) + int(node.op in {"cross_above", "cross_below"}),
+        count,
+    )
+
+
+def uses_market_data(node: Expression) -> bool:
+    return bool(
+        node.field
+        or any(
+            uses_market_data(child)
+            for child in [*node.args, *[c for c in (node.left, node.right) if c is not None]]
+        )
+    )
+
+
+class Definition(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    schemaVersion: Literal[1] = 1
+    name: str = Field(min_length=1, max_length=100)
+    universe: Universe
+    period: Literal["day"] = "day"
+    adjust: Literal["qfq"] = "qfq"
+    condition: Expression
+
+    @model_validator(mode="after")
+    def executable(self) -> Definition:
+        kind, samples, _ = check_tree(self.condition)
+        if kind != "boolean" or samples > 130 or not uses_market_data(self.condition):
+            raise ValueError("需要可执行的条件，最多130根日线")
+        return self
+
+
+def describe(node: Expression) -> str:
+    labels = {
+        "open": "开盘价",
+        "high": "最高价",
+        "low": "最低价",
+        "close": "收盘价",
+        "volume": "成交量",
+    }
+    if node.constant is not None:
+        return node.constant
+    if node.field:
+        value = labels[node.field]
+        if node.indicator:
+            value = f"{value}{node.window}日均值"
+        return f"前{node.lag}日的{value}" if node.lag else value
+    if node.op in {"and", "or", "mul"}:
+        separator = {"and": " 且 ", "or": " 或 ", "mul": " × "}[node.op]
+        return "(" + separator.join(describe(a) for a in node.args) + ")"
+    assert node.left and node.right
+    operators = {
+        "gt": ">",
+        "gte": "≥",
+        "lt": "<",
+        "lte": "≤",
+        "cross_above": "上穿",
+        "cross_below": "下穿",
+    }
+    return f"{describe(node.left)} {operators[str(node.op)]} {describe(node.right)}"
+
+
+def number(node: Expression, bars: list[Bar], offset: int = 0) -> Decimal | None:
+    if node.constant is not None:
+        return Decimal(node.constant)
+    if node.op == "mul":
+        values = [number(a, bars, offset) for a in node.args]
+        return None if any(v is None for v in values) else values[0] * values[1]  # type: ignore[operator]
+    end = len(bars) - node.lag - offset
+    start = end - node.window
+    if start < 0 or end <= 0 or not node.field:
+        return None
+    numbers = [Decimal(str(getattr(b, node.field))) for b in bars[start:end]]
+    if not all(v.is_finite() for v in numbers):
+        return None
+    return sum(numbers, Decimal(0)) / len(numbers)
+
+
+def evaluate(node: Expression, bars: list[Bar]) -> dict[str, Any]:
+    label = describe(node)
+    if node.op in {"and", "or"}:
+        children = [evaluate(a, bars) for a in node.args]
+        values = [c["value"] for c in children]
+        decisive = node.op != "and"
+        combined = decisive if decisive in values else None if None in values else not decisive
+        return {"rule": label, "value": combined, "children": children}
+    assert node.left and node.right
+    left, right = number(node.left, bars), number(node.right, bars)
+    value: bool | None = None
+    previous: dict[str, Any] = {}
+    if left is not None and right is not None:
+        if node.op in {"cross_above", "cross_below"}:
+            pl, pr = number(node.left, bars, 1), number(node.right, bars, 1)
+            previous = {
+                "previousLeft": str(pl) if pl is not None else None,
+                "previousRight": str(pr) if pr is not None else None,
+            }
+            if pl is not None and pr is not None:
+                value = (
+                    pl <= pr and left > right
+                    if node.op == "cross_above"
+                    else (pl >= pr and left < right)
+                )
+        else:
+            value = {
+                "gt": left > right,
+                "gte": left >= right,
+                "lt": left < right,
+                "lte": left <= right,
+            }[str(node.op)]
+    return {
+        "rule": label,
+        "value": value,
+        "left": str(left) if left is not None else None,
+        "right": str(right) if right is not None else None,
+        **previous,
+    }
+
+
+def next_due(clock: str, now: datetime) -> datetime:
+    if not re.fullmatch(r"(?:1[6-9]|2[0-3]):[0-5][0-9]", clock):
+        raise ValueError("收盘日线策略执行时间须在16:00至23:59")
+    hour, minute = map(int, clock.split(":"))
+    local = now.astimezone(SHANGHAI)
+    target = local.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    return target if target > local else target + timedelta(days=1)

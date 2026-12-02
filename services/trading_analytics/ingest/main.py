@@ -9,7 +9,7 @@ from typing import Any
 import httpx
 from fastapi import APIRouter, FastAPI, Request
 
-from ingest.routers import insights, stocks, workspace
+from ingest.routers import calendar, insights, stocks, workspace
 from ingest.routers import news as news_router
 from ingest.routers.deps import get_jobs
 from ingest.scheduler.clock import run_schedule
@@ -96,6 +96,7 @@ def create_app() -> FastAPI:
     install_internal_auth(app, settings.internal_secret)
     app.include_router(health)
     app.include_router(stocks.router)
+    app.include_router(calendar.router)
     app.include_router(insights.router)
     app.include_router(workspace.router)
     app.include_router(news_router.router)

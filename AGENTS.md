@@ -58,13 +58,13 @@ ingest ──► account_center（推送行情，拉取活跃订阅标的）
 | --- | --- | --- |
 | traefik | iam（ForwardAuth）、account_center、ingest、agent | 入口路由与鉴权 |
 | iam | account_center | 校验账号密码（`POST /internal/account/auth/verify`） |
-| agent | ingest | 智能分析与回测取数；读取日线、实时报价、分时、个股资金流与财务披露 |
-| agent | account_center | 读取生效的模型配置与自选股（只读） |
+| agent | ingest | 智能分析、策略与回测取数；读取日线、报价、分时、资金流、财务披露与交易日历 |
+| agent | account_center | 读取生效的模型配置、自选股与本人已验证通知邮箱（只读） |
 | ingest | account_center | 推送行情快照；读取各实例活跃订阅标的 |
 
 ### 硬边界
 
-- 浏览器只访问 traefik（宿主机 8880）。iam、account_center、ingest、agent 都在内网，不映射到宿主机。例外：traefik 控制台（Dashboard）映射到宿主机 `127.0.0.1:8080`，只供本机运维查看，不承载业务流量，不对外网开放。
+- 浏览器只访问 traefik（宿主机 8880）。iam、account_center、ingest、agent 都在内网，不映射到宿主机。例外：traefik 控制台（Dashboard）映射到宿主机 `127.0.0.1:8080`，etcd 管理控制台（Etcd Keeper）映射到 `127.0.0.1:8081`；两者只供本机运维使用，不承载业务流量，不对外网开放。Etcd Keeper 通过 Docker 内网连接现有 `etcd:2379`，仅用于服务发现数据的运维管理。
 - 认证由 iam 负责。浏览器请求先经 traefik 的 ForwardAuth 调 iam 校验 JWT。通过后，traefik 把 iam 返回的 `X-User-Id`、`X-Username`、`X-Roles` 写入请求头转发给下游。下游只信任这三个头，且它们只来自 traefik。
 - 防伪造：traefik 在转发前删除客户端传入的 `X-User-Id`、`X-Username`、`X-Roles`，并注入共享密钥头 `X-Internal-Secret`（取值来自环境变量 `ST_INTERNAL_SECRET`）。下游服务校验该密钥，不匹配返回 401。密钥只放在 `deploy/.env`，不进入代码和 git。
 - 表前缀即归属：`account_*` 只由 account_center 读写，`iam_*` 只由 iam 读写，`trade_market_*` 只由 ingest 读写，`trade_agent_*` 只由 agent 读写。跨前缀的读写禁止，数据通过 HTTP 获取。
@@ -79,7 +79,8 @@ ingest ──► account_center（推送行情，拉取活跃订阅标的）
 
 - **通用链路**：浏览器 → traefik（路由规则匹配路径前缀）→ 需要鉴权的路由先经 ForwardAuth 调 iam 的 `/internal/iam/verify` → 通过后注入身份头并剥离客户端同名头 → 直连下游服务。
 - **登录**：浏览器 → traefik `/v1/iam/login` → iam 调 account_center `/internal/account/auth/verify` 校验密码 → iam 签发 JWT。注册仍走 account_center（`/v1/account/auth/register`，不鉴权）。
-- **智能分析与回测**（长任务）：浏览器 → traefik `/v1/agent/conversations`、`/v1/agent/runs` → 鉴权 → agent 返回 `jobId`。其余 agent 路径不对浏览器开放。SSE 事件流直连 agent，traefik 不做超时切断。
+- **智能分析与策略**：浏览器经鉴权访问 conversations、runs、strategy-drafts、strategies、notifications 的明确白名单路径；长任务返回202与jobId，SSE持久化续传。策略生成经用户启用，每日调度复用研究图；确定性规则计算不由模型覆盖。agent单执行进程通过PostgreSQL事务认领任务、保存报告与通知outbox，不使用etcd锁。后台技术研究不等待浏览器回执。
+- **邮箱与邮件**：account_center管理邮箱绑定与一次性验证，iam支持已验证邮箱加密码登录。agent通过内部只读notification-contact接口取已验证邮箱，SMTP在图外投递；站内消息由agent持久化并经SSE推送。SMTP密钥只放deploy/.env，邮箱不进入checkpoint。验证邮件由account_center持久化outbox投递。
 - **自选股与模型配置**：agent 调用 account_center 的内部只读接口获取。明文 Key 只在内网传输，不经过 traefik，不写入任何持久化存储、事件或 checkpoint。
 - **实时行情**：浏览器经 traefik ForwardAuth 调 `POST /v1/account/realtime/ticket` 获取30秒一次性凭证，再经 traefik `GET /v1/account/realtime/ws?ticket=...` 建立 WS；WS 路由剥离身份头并注入内部密钥，account_center 校验一次性凭证及 Origin（握手无需长期 JWT URL）。连接最长1小时，ping/pong、慢连接断开与订阅上限由 account_center 管理。ingest 经 etcd 缓存发现 account_center 所有实例，HTTP/JSON查询各实例活跃订阅并按实例批量推送报价/分时快照；仅内网共享密钥可调用，traefik不开放这些路径。已知休市日和非交易时段只对新订阅取一次快照；交易日历未知时仅冷启动取一次，不用星期几冒充开市。前端首屏/历史分时仍走HTTP，WS健康后停止定时轮询，断线降级轮询并自动重连。
 
@@ -279,7 +280,7 @@ etcd --enable-grpc-gateway --listen-client-urls http://0.0.0.0:2379 --advertise-
 | iam | 是 | account_center（校验密码、查用户名） |
 | account_center | 是 | 无 |
 | ingest | 是（单实例部署） | account_center（推送快照与活跃订阅） |
-| agent | 是 | ingest（取数）、account_center（自选股与模型配置，只读） |
+| agent | 是 | ingest（取数与交易日历）、account_center（自选股、模型配置与通知邮箱，只读） |
 
 与调用白名单保持一致。新增发现关系时，先改第 1 节的白名单。
 

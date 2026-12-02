@@ -30,7 +30,12 @@ func NewLoginLogic(ctx context.Context, svcCtx *svc.ServiceContext) *LoginLogic 
 
 // Login 调用 account_center 校验账号密码，通过后签发 JWT。签发的 token 只包含 sub，角色在 verify 时查询。
 func (l *LoginLogic) Login(req *types.LoginReq) (*types.LoginResp, error) {
-	username := strings.TrimSpace(req.Username)
+	username := strings.TrimSpace(req.Identifier)
+	if username == "" {
+		username = strings.TrimSpace(req.Username)
+	} else if req.Username != "" && req.Username != username {
+		return nil, ErrInvalidCredentials
+	}
 	if username == "" || req.Password == "" {
 		return nil, ErrInvalidCredentials
 	}
@@ -61,4 +66,4 @@ func (l *LoginLogic) Login(req *types.LoginReq) (*types.LoginResp, error) {
 }
 
 // ErrInvalidCredentials 与 account_center 返回的一致：用户名不存在与密码错误不做区分。
-var ErrInvalidCredentials = response.NewCodeError(http.StatusUnauthorized, response.CodeUnauthorized, "用户名或密码错误")
+var ErrInvalidCredentials = response.NewCodeError(http.StatusUnauthorized, response.CodeUnauthorized, "账号或密码错误")

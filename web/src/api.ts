@@ -121,7 +121,7 @@ export function clearSession() {
   clearAuthSession()
 }
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+export async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   try {
     return await APIRequest<T>({
       method,
@@ -143,15 +143,15 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   }
 }
 
-export async function register(username: string, password: string): Promise<void> {
-  await request('POST', '/account/auth/register', { username, password })
+export async function register(username: string, password: string, email?: string): Promise<void> {
+  await request('POST', '/account/auth/register', { username, password, email })
 }
 
 export function login(username: string, password: string) {
   return request<{ token: string; expiresAt: number; userId: number; username: string }>(
     'POST',
     '/iam/login',
-    { username, password },
+    { identifier: username, password },
   )
 }
 

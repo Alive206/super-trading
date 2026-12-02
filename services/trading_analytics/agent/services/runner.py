@@ -56,7 +56,9 @@ def _short(text: str) -> str:
     return text if len(text) <= MAX_ERROR_CHARS else text[:MAX_ERROR_CHARS] + "…"
 
 
-async def execute(deps: RunDeps, run: runs.RunRecord, model_main: str | None = None) -> None:
+async def execute(deps: RunDeps, run: runs.RunRecord, model_main: str | None = None,
+                  *, assessment: dict[str, Any] | None = None,
+                  deadline: float | None = None) -> None:
     """Run one analysis to completion and record every outcome. Never raises."""
     secrets: list[str] = []
     try:
@@ -76,7 +78,11 @@ async def execute(deps: RunDeps, run: runs.RunRecord, model_main: str | None = N
             request_id=str(run.id), history=await load_history(deps.pool, run),
             clean=lambda value: redact(value, secrets),
             redaction_tail=max(256, len(cfg.api_key) + 1),
+            execution_mode="background" if assessment is not None else "interactive",
+            strategy_assessment=assessment,
         )
+        if deadline is not None:
+            context.deadline = deadline
         state = {"question": run.question, "symbols": list(run.symbols)}
 
         initial_events = await runs.events_after(deps.pool, run.id, 0)

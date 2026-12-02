@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import os
 import sys
+from uuid import uuid4
 
 import psycopg
 import pytest
@@ -75,7 +76,7 @@ def _dump_all(dsn: str) -> str:
 
 
 def test_api_key_is_absent_from_every_table_after_a_real_run() -> None:
-    thread = "secret-check-thread"
+    thread = f"secret-check-thread-{uuid4()}"
     asyncio.run(_run_with_postgres(thread))
 
     dump = _dump_all(DSN)
@@ -90,7 +91,7 @@ def test_chart_feedback_callback_and_model_secret_do_not_enter_postgres() -> Non
         async with AsyncPostgresSaver.from_conn_string(DSN) as saver:
             await saver.setup()
             graph = build_graph(saver)
-            config = {"configurable": {"thread_id": "chart-feedback-postgres"}}
+            config = {"configurable": {"thread_id": f"chart-feedback-postgres-{uuid4()}"}}
             result = await graph.ainvoke(
                 {"question": "趋势回撤", "symbols": ["600519.SH"]}, config,
                 context=RunContext(

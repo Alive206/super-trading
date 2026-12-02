@@ -25,8 +25,11 @@ from agent.clients.base import ServiceClient
 from agent.clients.ingest import IngestClient
 from agent.clients.user import UserClient
 from agent.routers.runs import build_router
+from agent.routers.strategies import build_router as build_strategy_router
 from agent.services.runner import RunDeps, execute
-from agent.store import runs
+from agent.store import runs, strategies
+from agent.strategies.mail import mail_worker
+from agent.strategies.service import StrategyService
 from shared.db import create_pool
 from shared.discovery import EtcdDiscovery
 from shared.http import install_handlers, ok
@@ -102,6 +105,21 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         stack.push_async_callback(starter.cancel_all)
         app.state.pool = pool
         app.state.starter = starter
+        app.state.user_client = deps.user
+        await strategies.recover(pool)
+        service = StrategyService(deps)
+        tasks = [
+            asyncio.create_task(service.scheduler(), name="strategy-scheduler"),
+            asyncio.create_task(mail_worker(pool, deps.user), name="strategy-mail"),
+            *[asyncio.create_task(service.worker(), name=f"strategy-worker-{i}") for i in range(2)],
+        ]
+
+        async def stop_strategies() -> None:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+        stack.push_async_callback(stop_strategies)
 
         registrar = EtcdRegistrar(
             settings.etcd_endpoints, service=SERVICE_NAME, value=settings.agent_advertise
@@ -119,10 +137,20 @@ def create_app() -> FastAPI:
 
     @app.get("/healthz")
     async def healthz() -> dict[str, Any]:
-        return ok({"status": "up", "protocol": "responses/v1", "chartTools": True,
-                   "eventProjection": 1, "architecture": "react", "subgraphs": ["technical"]})
+        return ok(
+            {
+                "status": "up",
+                "protocol": "responses/v1",
+                "chartTools": True,
+                "eventProjection": 1,
+                "architecture": "react",
+                "strategies": True,
+                "subgraphs": ["technical", "strategy_compile", "strategy_execution"],
+            }
+        )
 
     app.include_router(build_router(_PoolRef(app), _StarterRef(app)))
+    app.include_router(build_strategy_router(_PoolRef(app), _UserRef(app)))
     return app
 
 
@@ -134,6 +162,14 @@ class _PoolRef:
 
     def connection(self) -> Any:
         return self._app.state.pool.connection()
+
+
+class _UserRef(UserClient):
+    def __init__(self, app: FastAPI) -> None:
+        self._app = app
+
+    async def notification_contact(self, user_id: int, request_id: str) -> dict[str, Any]:
+        return await self._app.state.user_client.notification_contact(user_id, request_id)  # type: ignore[no-any-return]
 
 
 class _StarterRef:

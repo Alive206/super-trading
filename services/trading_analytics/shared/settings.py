@@ -16,6 +16,16 @@ class Settings(BaseSettings):
     agent_advertise: str = Field(default="127.0.0.1:8102", validation_alias="ST_AGENT_ADVERTISE")
     tushare_token: str = Field(default="", validation_alias="TUSHARE_TOKEN")
     internal_secret: str = Field(default="", validation_alias="ST_INTERNAL_SECRET")
+    smtp_host: str = Field(default="", validation_alias="ST_SMTP_HOST")
+    smtp_port: int = Field(default=587, validation_alias="ST_SMTP_PORT")
+    smtp_username: str = Field(default="", validation_alias="ST_SMTP_USERNAME")
+    smtp_password: str = Field(default="", validation_alias="ST_SMTP_PASSWORD", repr=False)
+    smtp_from: str = Field(default="", validation_alias="ST_SMTP_FROM")
+    public_url: str = Field(default="", validation_alias="ST_PUBLIC_URL")
+
+    @property
+    def mail_available(self) -> bool:
+        return bool(self.smtp_host and self.smtp_from and self.public_url)
     ingest_fetch_concurrency: int = Field(
         default=2, validation_alias="ST_INGEST_FETCH_CONCURRENCY"
     )

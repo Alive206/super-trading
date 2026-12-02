@@ -32,6 +32,8 @@ class RunContext:
     tool_cache: dict[str, dict[str, Any]] = field(default_factory=dict)
     allowed_symbols: set[str] = field(default_factory=set)
     explicit_symbols: bool = False
+    execution_mode: str = "interactive"
+    strategy_assessment: dict[str, Any] | None = None
     technical_calls: int = 0
     charts_per_symbol: dict[str, int] = field(default_factory=dict)
     deadline: float = field(default_factory=lambda: time.monotonic() + 180)

@@ -44,6 +44,13 @@ class IngestClient:
     def __init__(self, client: ServiceClient) -> None:
         self._client = client
 
+    async def calendar(self, day: str, request_id: str) -> dict[str, Any]:
+        data = await self._client.get("/internal/market/calendar", params={"date": day},
+                                      headers=_headers(request_id))
+        if not isinstance(data, dict):
+            raise ValueError("invalid calendar")
+        return data
+
     async def search(self, query: str, request_id: str) -> list[dict[str, Any]]:
         data = await self._client.get(
             "/internal/market/stocks/search", params={"q": query, "limit": 10},

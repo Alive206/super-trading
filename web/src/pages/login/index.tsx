@@ -1,5 +1,5 @@
 import { useRef, useState, type FormEvent } from "react";
-import { ArrowRight, CircleAlert, LoaderCircle, LockKeyhole, UserRound } from "lucide-react";
+import { ArrowRight, CircleAlert, LoaderCircle, LockKeyhole, UserRound, Mail } from "lucide-react";
 import { errorMessage, login, register, type Session } from "@/api";
 import { Button } from "@/components/ui/button";
 import { AuthField } from "./components/AuthField";
@@ -12,7 +12,8 @@ export function LoginForm({ onLogin }: Props) {
   const [isRegister, setIsRegister] = useState(false);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
-  const [fieldErrors, setFieldErrors] = useState<{ username?: string; password?: string }>({});
+  const [email, setEmail] = useState("");
+  const [fieldErrors, setFieldErrors] = useState<{ username?: string; password?: string; email?: string }>({});
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const submitting = useRef(false);
@@ -24,15 +25,16 @@ export function LoginForm({ onLogin }: Props) {
     if (submitting.current) return;
     const name = username.trim();
     const errors: typeof fieldErrors = {};
-    if (name.length < 3 || name.length > 32) {
-      errors.username = name ? "用户名需为 3–32 个字符" : "请输入用户名";
+    if (!name || (isRegister ? name.length < 3 || name.length > 32 || name.includes('@') : name.length > 254)) {
+      errors.username = isRegister ? "用户名需为 3–32 个字符，不能包含 @" : "请输入用户名或邮箱";
     }
+    if (isRegister && email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) errors.email = '邮箱格式错误';
     if (password.length < 8 || password.length > 72) {
       errors.password = password ? "密码需为 8–72 个字符" : "请输入密码";
     }
     setFieldErrors(errors);
     setError("");
-    if (errors.username || errors.password) {
+    if (errors.username || errors.password || errors.email) {
       (errors.username ? usernameRef : passwordRef).current?.focus();
       return;
     }
@@ -42,7 +44,7 @@ export function LoginForm({ onLogin }: Props) {
     let accountCreated = false;
     try {
       if (isRegister) {
-        await register(name, password);
+        await register(name, password, email.trim() || undefined);
         accountCreated = true;
       }
       const res = await login(name, password);
@@ -79,7 +81,7 @@ export function LoginForm({ onLogin }: Props) {
         <form className="auth-form" onSubmit={handleSubmit} noValidate aria-busy={busy}>
           <AuthField
             ref={usernameRef}
-            label="用户名"
+            label={isRegister ? "用户名" : "用户名或邮箱"}
             icon={UserRound}
             name="username"
             value={username}
@@ -88,7 +90,7 @@ export function LoginForm({ onLogin }: Props) {
               setFieldErrors((current) => ({ ...current, username: undefined }));
               setError("");
             }}
-            placeholder={isRegister ? "3–32 个字符" : "请输入用户名"}
+            placeholder={isRegister ? "3–32 个字符" : "请输入用户名或已验证邮箱"}
             autoComplete="username"
             autoCapitalize="none"
             spellCheck={false}
@@ -96,6 +98,7 @@ export function LoginForm({ onLogin }: Props) {
             disabled={busy}
             error={fieldErrors.username}
           />
+          {isRegister && <AuthField label="邮箱（选填）" icon={Mail} name="email" type="email" value={email} onChange={event => {setEmail(event.target.value); setFieldErrors(current => ({...current, email: undefined}));}} placeholder="用于邮箱登录和邮件通知，需验证" autoComplete="email" disabled={busy} error={fieldErrors.email}/>}
           <AuthField
             key={isRegister ? "register-password" : "login-password"}
             ref={passwordRef}
