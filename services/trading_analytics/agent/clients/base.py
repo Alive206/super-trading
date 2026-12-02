@@ -91,6 +91,13 @@ class ServiceClient:
             else:
                 if resp.status_code < 500:
                     return _unwrap(resp)
+                if resp.status_code == 503:
+                    try:
+                        limited = resp.json().get("code") == 50301
+                    except (ValueError, AttributeError):
+                        limited = False
+                    if limited:
+                        return _unwrap(resp)  # Explicit provider cooldown: do not retry.
                 last = UpstreamError(resp.status_code, -1, "server error")
                 log.warning("%s GET %s attempt %d: status %d",
                             self._service, path, attempt, resp.status_code)

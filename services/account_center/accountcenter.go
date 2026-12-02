@@ -39,6 +39,8 @@ func main() {
 	server.Use(internalauth.Middleware(c.InternalSecret))
 
 	ctx := svc.NewServiceContext(c)
+	defer ctx.DB.Close()
+	defer ctx.Realtime.Close()
 	handler.RegisterHandlers(server, ctx)
 
 	registrar := discovery.NewRegistrar(c.Etcd.Endpoints, c.Etcd.Key, c.Etcd.Advertise)

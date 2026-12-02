@@ -49,6 +49,7 @@ export interface DrawingRecord {
   lock: boolean;
   visible: boolean;
   text?: string;
+  agentChartId?: string;
 }
 export interface DrawingSnapshot {
   records: DrawingRecord[];

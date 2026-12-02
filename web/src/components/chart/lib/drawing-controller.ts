@@ -12,6 +12,7 @@ import {
   type DrawingSnapshot,
   type DrawingStyle,
   type DrawingTool,
+  type DrawingPoint,
 } from "../drawing-types.ts";
 import {
   DrawingHistory,
@@ -114,6 +115,8 @@ export class DrawingController {
       visible:
         this.history.records.find((r) => r.id === overlay.id)?.visible ?? true,
       ...(name === "stText" ? { text: String(overlay.extendData ?? "") } : {}),
+      ...(this.history.records.find((r) => r.id === overlay.id)?.agentChartId
+        ? { agentChartId: this.history.records.find((r) => r.id === overlay.id)!.agentChartId } : {}),
     };
     return validRecord(record) ? record : null;
   }
@@ -263,6 +266,23 @@ export class DrawingController {
       this.pendingId = null;
       this.emit({ activeTool: "cursor", storageError: "无法启用绘图工具" });
     }
+  };
+  applyAnalysis = (chartId: string, drawings: { name: string; points: DrawingPoint[] }[]) => {
+    if (!this.chart) throw new Error("图表尚未就绪");
+    const timestamps = new Set(this.chart.getDataList().map((bar) => bar.timestamp));
+    if (drawings.some((drawing) => drawing.points.some((point) => !timestamps.has(point.timestamp))))
+      throw new Error("请先加载绘图锚点对应的历史K线后重试");
+    const records: DrawingRecord[] = drawings.map((drawing, index) => ({
+      id: `${chartId}-${index}`, name: drawing.name as DrawingRecord["name"],
+      points: drawing.points, style: { ...defaultDrawingStyle },
+      lock: true, visible: true, agentChartId: chartId,
+    }));
+    if (!records.every(validRecord)) throw new Error("分析图参数无效");
+    const existing = this.history.records.filter((r) => r.agentChartId !== chartId);
+    if (existing.length + records.length > 500) throw new Error("图形数量超过上限");
+    this.cancel();
+    this.commit([...existing, ...records]);
+    this.restore();
   };
   changeStyle = (style: Partial<DrawingStyle>) => {
     const merged = { ...this.snapshot.style, ...style };

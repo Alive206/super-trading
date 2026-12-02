@@ -14,6 +14,7 @@ import { cn } from "@/lib/utils";
 import { number } from "../lib/indicators";
 import type { MarketState } from "../hooks/useMarket";
 import type { MarketTab } from "../type";
+import { STOCK_MIME } from "../lib/stock-reference";
 
 export function StockList({
   market,
@@ -129,7 +130,7 @@ export function StockList({
               key={stock.symbol}
               className={cn(
                 "stock-row",
-                market.selected.symbol === stock.symbol && "selected",
+                market.selected?.symbol === stock.symbol && "selected",
               )}
             >
               <IconButton
@@ -146,6 +147,14 @@ export function StockList({
               <button
                 type="button"
                 className="stock-pick"
+                draggable
+                onDragStart={(event) => {
+                  event.dataTransfer.effectAllowed = "copy";
+                  event.dataTransfer.setData(STOCK_MIME, JSON.stringify({
+                    version: 1, symbol: stock.symbol, name: stock.name,
+                  }));
+                  event.dataTransfer.setData("text/plain", `${stock.name} (${stock.symbol})`);
+                }}
                 onClick={() => market.setSelected(stock)}
               >
                 <span className="stock-name">

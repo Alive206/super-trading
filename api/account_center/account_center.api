@@ -11,3 +11,4 @@ info (
 import "account.api"
 import "watchlist.api"
 import "llmconfig.api"
+import "realtime.api"

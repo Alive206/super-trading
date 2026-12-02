@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from dataclasses import dataclass
 from typing import Any
 
@@ -20,6 +21,8 @@ from agent.clients.ingest import IngestClient
 from agent.clients.llm import UnsafeBaseURL, build_chat_model
 from agent.clients.user import NoLLMConfigError, UserClient
 from agent.graph.nodes import build_graph
+from agent.graph.runtime import RunContext
+from agent.services.history import load_history
 from agent.store import runs
 from shared.db import Connectable
 
@@ -67,25 +70,58 @@ async def execute(deps: RunDeps, run: runs.RunRecord, model_main: str | None = N
         await runs.set_status(deps.pool, run.id, "running", model=model_name)
 
         graph = build_graph(deps.checkpointer)
-        config = {
-            "configurable": {
-                "thread_id": f"run-{run.id}",
-                "llm": llm,
-                "ingest": deps.ingest,
-                "request_id": str(run.id),
-            }
-        }
+        config = {"configurable": {"thread_id": f"run-{run.id}"}, "recursion_limit": 64}
+        context = RunContext(
+            llm=llm, ingest=deps.ingest, user=deps.user, user_id=run.user_id,
+            request_id=str(run.id), history=await load_history(deps.pool, run),
+            clean=lambda value: redact(value, secrets),
+            redaction_tail=max(256, len(cfg.api_key) + 1),
+        )
         state = {"question": run.question, "symbols": list(run.symbols)}
 
+        initial_events = await runs.events_after(deps.pool, run.id, 0)
+        if any(e.event_type == "chart_client" for e in initial_events):
+
+            async def chart_feedback(chart_id: str) -> str:
+                for _ in range(30):
+                    events = await runs.events_after(deps.pool, run.id, 0)
+                    receipt = next(
+                        (
+                            e
+                            for e in events
+                            if e.event_type == "chart_result"
+                            and e.payload.get("chartId") == chart_id
+                        ),
+                        None,
+                    )
+                    if receipt:
+                        if receipt.payload["status"] == "applied":
+                            return "主图已应用指标及绘图"
+                        return (
+                            "浏览器已渲染"
+                            if receipt.payload["status"] == "rendered"
+                            else "浏览器渲染失败，仅使用计算结果"
+                        )
+                    await asyncio.sleep(0.2)
+                return "浏览器回执超时，仅使用计算结果"
+
+            context.chart_feedback = chart_feedback
+
         async for mode, payload in graph.astream(
-            state, config, stream_mode=["updates", "custom"]
+            state, config, context=context, stream_mode=["updates", "custom"]
         ):
             if mode == "custom":
-                # Only the token writer emits custom events; the payload is plain text.
+                # Stream charts immediately so browser receipts can unblock the research node.
                 if isinstance(payload, dict) and payload.get("type") == "token":
                     await runs.append_event(
                         deps.pool, run.id, "token", {"text": str(payload.get("text", ""))}
                     )
+                elif isinstance(payload, dict) and payload.get("type") in {
+                    "chart",
+                    "trace",
+                    "draft_reset",
+                }:
+                    await runs.append_event(deps.pool, run.id, payload["type"], payload)
                 continue
             for node in payload:
                 await runs.append_event(deps.pool, run.id, "node", {"node": node})
@@ -97,7 +133,16 @@ async def execute(deps: RunDeps, run: runs.RunRecord, model_main: str | None = N
             "confidence": final.get("confidence"),
             "evidence": final.get("evidence", []),
             "notes": final.get("notes", []),
+            "chartIds": final.get("chart_ids", []),
+            "validation": final.get("validation", {}),
+            "usage": final.get("usage", {}),
+            "symbols": final.get("symbols", []),
         }
+        await runs.append_event(deps.pool, run.id, "trace", {
+            "id": "persist", "callId": "persist", "kind": "node", "node": "persist",
+            "time": int(time.time() * 1000), "title": "保存分析结果",
+            "status": "running", "message": "保存答案与证据",
+        })
         await runs.complete_run_with_reply(
             deps.pool,
             run.id,
@@ -106,6 +151,12 @@ async def execute(deps: RunDeps, run: runs.RunRecord, model_main: str | None = N
             confidence=final.get("confidence"),
             result=result,
         )
+        await runs.append_event(deps.pool, run.id, "trace", {
+            "id": "persist", "callId": "persist", "kind": "node", "node": "persist",
+            "time": int(time.time() * 1000), "title": "保存分析结果",
+            "status": "completed", "message": "答案与证据已保存",
+            "result": {"runId": run.id},
+        })
         await runs.append_event(deps.pool, run.id, "done", {"confidence": final.get("confidence")})
     except NoLLMConfigError:
         await _fail(
@@ -120,7 +171,7 @@ async def execute(deps: RunDeps, run: runs.RunRecord, model_main: str | None = N
         await _fail(deps, run.id, "运行被取消", secrets)
         raise
     except Exception as exc:
-        log.exception("run %s failed", run.id)
+        log.error("run %s failed: %s", run.id, type(exc).__name__)
         await _fail(deps, run.id, f"运行失败：{type(exc).__name__}", secrets, detail=str(exc))
 
 
@@ -142,5 +193,14 @@ async def _fail(
     if detail:
         stored = f"{message}（{_short(redact(detail, secrets))}）"
     stored = redact(stored, secrets)
+    events = await runs.events_after(deps.pool, run_id, 0)
+    latest = {e.payload["id"]: e.payload for e in events
+              if e.event_type == "trace" and "id" in e.payload}
+    for step in latest.values():
+        if step.get("status") == "running":
+            await runs.append_event(deps.pool, run_id, "trace", {
+                **step, "status": "failed", "message": "运行已结束，此步骤未完成",
+                "time": int(time.time() * 1000),
+            })
     await runs.set_status(deps.pool, run_id, "failed", error=stored, finished=True)
     await runs.append_event(deps.pool, run_id, "error", {"message": stored})

@@ -21,6 +21,8 @@ class Bar:
     low: float
     close: float
     volume: float
+    amount: float | None = None
+    adjusted: bool = False
 
 
 def moving_average(bars: Sequence[Bar], window: int) -> float | None:
@@ -75,3 +77,18 @@ def amplitude(bars: Sequence[Bar]) -> float | None:
 
 def latest_trade_date(bars: Sequence[Bar]) -> date | None:
     return bars[-1].trade_date if bars else None
+
+
+def macd(bars: Sequence[Bar]) -> tuple[float, float, float] | None:
+    """EMA(12)-EMA(26), signal EMA(9), doubled histogram; warm up for 35 bars."""
+    if len(bars) < 35:
+        return None
+    fast = slow = bars[0].close
+    signal = 0.0
+    difference = 0.0
+    for bar in bars[1:]:
+        fast += (bar.close - fast) * 2 / 13
+        slow += (bar.close - slow) * 2 / 27
+        difference = fast - slow
+        signal += (difference - signal) * 2 / 10
+    return difference, signal, (difference - signal) * 2

@@ -6,7 +6,7 @@ from decimal import Decimal
 from typing import Literal
 
 Period = Literal["day", "week", "month"]
-Source = Literal["tushare", "akshare"]
+Source = Literal["tushare", "akshare", "tencent"]
 JobType = Literal["stock_list", "daily_incr", "backfill", "single_sync"]
 Adjust = Literal["qfq", "raw"]
 

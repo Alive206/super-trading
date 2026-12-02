@@ -2,9 +2,6 @@ import { useEffect, useRef, useState } from "react";
 import {
   History,
   MoreVertical,
-  Plus,
-  Send,
-  X,
   Trash2,
   Pencil,
   MessageSquarePlus,
@@ -13,42 +10,42 @@ import {
   MessageSquare,
   PanelRightClose,
 } from "lucide-react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 import { useAnalysis } from "../hooks/useAnalysis";
 import { AppDialog } from "@/components/common/AppDialog";
 import { AppMenu } from "@/components/common/AppMenu";
 import { IconButton } from "@/components/common/IconButton";
 import { Button } from "@/components/ui/button";
-import type { Conversation } from "@/api";
+import type { Conversation, StockItem } from "@/api";
+import { MessageEditor } from "./MessageEditor";
+import { AnalysisMessage } from "./AnalysisMessage";
+import { AnalysisChart } from "@/components/chart/AnalysisChart";
+import { ToolChain } from "./ToolChain";
 import { cn } from "@/lib/utils";
 
 export function ChatPanel({
-  symbol,
+  stock,
   onHide,
 }: {
-  symbol: string | null;
+  stock: StockItem | null;
   onHide: () => void;
 }) {
-  const chat = useAnalysis({ symbol });
+  const chat = useAnalysis({ symbol: stock?.symbol ?? null });
   const threadRef = useRef<HTMLDivElement>(null);
   const hadMessages = useRef(false);
   useEffect(() => {
     const el = threadRef.current;
-    if (el && hadMessages.current) el.scrollTop = el.scrollHeight;
+    if (el && (hadMessages.current || chat.trace.length)) el.scrollTop = el.scrollHeight;
     if (chat.messages.length) hadMessages.current = true;
-  }, [chat.messages, chat.draft]);
+  }, [chat.messages, chat.draft, chat.trace, chat.charts]);
   const [history, setHistory] = useState(false);
   const [historyQuery, setHistoryQuery] = useState("");
   const [deleting, setDeleting] = useState<Conversation | null>(null);
-  const [attachment, setAttachment] = useState(false);
-  const textarea = useRef<HTMLTextAreaElement>(null);
+  const [editorKey, setEditorKey] = useState(0);
   const current = chat.conversations.find((c) => c.id === chat.activeId);
   function startNewConversation() {
     if (chat.running || chat.sending) return;
     chat.startNew();
-    setAttachment(false);
-    textarea.current?.focus();
+    setEditorKey((key) => key + 1);
   }
   return (
     <aside
@@ -119,18 +116,17 @@ export function ChatPanel({
             {message.role === "user" ? (
               message.content
             ) : (
-              <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                {message.content}
-              </ReactMarkdown>
+              <AnalysisMessage content={message.content} runId={message.runId} />
             )}
           </div>
         ))}
         {chat.running && (
           <div className="model-message chat-message">
+            <ToolChain steps={chat.trace}/>
+            {chat.chartRunId && chat.charts.map((artifact) => <AnalysisChart key={artifact.id}
+              artifact={artifact} runId={chat.chartRunId!} />)}
             {chat.draft ? (
-              <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                {chat.draft}
-              </ReactMarkdown>
+              <AnalysisMessage content={chat.draft} runId={null} pending />
             ) : (
               <span className="flex items-center gap-2 text-muted-foreground">
                 <Loader2 className="animate-spin" size={14} />
@@ -166,71 +162,8 @@ export function ChatPanel({
           {chat.error}
         </p>
       )}
-      <form
-        className="chat-composer shrink-0"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void chat.submit();
-        }}
-      >
-        {attachment && symbol && (
-          <div className="context-chip flex items-center gap-1">
-            <span>当前标的：{symbol}</span>
-            <IconButton
-              label="移除标的提示"
-              onClick={() => setAttachment(false)}
-            >
-              <X size={12} />
-            </IconButton>
-          </div>
-        )}
-        <textarea
-          ref={textarea}
-          aria-label="输入消息"
-          placeholder="输入消息…"
-          value={chat.question}
-          onChange={(event) => chat.setQuestion(event.target.value)}
-          onKeyDown={chat.onKeyDown}
-          maxLength={2000}
-          disabled={chat.sending}
-        />
-        <div className="composer-actions flex items-center gap-1">
-          <AppMenu
-            label="添加上下文"
-            align="start"
-            trigger={
-              <IconButton label="添加上下文">
-                <Plus />
-              </IconButton>
-            }
-            items={[
-              {
-                label: "引用当前股票",
-                onSelect: () => {
-                  setAttachment(true);
-                  chat.setQuestion(
-                    (q) => q + (q ? "\n" : "") + `请分析 ${symbol ?? ""} `,
-                  );
-                  textarea.current?.focus();
-                },
-                disabled: !symbol,
-              },
-            ]}
-          />
-          <span className="ml-auto" />
-          <IconButton
-            label="发送消息"
-            type="submit"
-            disabled={chat.running || chat.sending || !chat.question.trim()}
-          >
-            {chat.sending || chat.running ? (
-              <Loader2 className="animate-spin" />
-            ) : (
-              <Send />
-            )}
-          </IconButton>
-        </div>
-      </form>
+      <MessageEditor key={editorKey} stock={stock} disabled={chat.running || chat.sending}
+        onSend={(text, symbols) => chat.submit(text, symbols)} />
       <AppDialog
         open={history}
         onOpenChange={setHistory}

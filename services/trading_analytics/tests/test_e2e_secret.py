@@ -16,13 +16,13 @@ from typing import Any
 
 import psycopg
 import pytest
-from langchain_core.language_models.fake_chat_models import FakeListChatModel
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 
 from agent.clients.user import LLMConfig
 from agent.services import runner
 from agent.store import runs
 from shared.db import create_pool
+from tests.react_fakes import standard_model
 from tests.test_graph_behaviour import GOOD_ANSWER, FakeIngest, _bars, _news
 
 DSN = os.environ.get("ST_TEST_DSN", "")
@@ -72,7 +72,7 @@ def _dump_all(dsn: str) -> str:
 
 async def _run_once(monkeypatch: pytest.MonkeyPatch) -> tuple[runs.RunRecord, str]:
     # The fake model stands in for ChatOpenAI. monkeypatch restores the original on teardown.
-    fake_llm: Any = FakeListChatModel(responses=[GOOD_ANSWER])
+    fake_llm: Any = standard_model(responses=[GOOD_ANSWER], api_key=KEY)
     monkeypatch.setattr(runner, "build_chat_model", lambda cfg, model: fake_llm)
     pool = create_pool(DSN, max_size=4)
     await pool.open()

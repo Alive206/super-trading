@@ -44,7 +44,7 @@ def em_bars(symbol: str, period: str, start: date, end: date) -> list[RawBar]:
     """
     try:
         frame = _silent(
-            ak.stock_zh_a_hist_em,
+            ak.stock_zh_a_hist,
             symbol=em_code(symbol),
             period=_PERIOD_EM[period],
             start_date=start.strftime("%Y%m%d"),

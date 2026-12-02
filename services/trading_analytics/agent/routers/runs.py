@@ -11,7 +11,7 @@ import asyncio
 import json
 import re
 from collections.abc import AsyncIterator
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -22,7 +22,7 @@ from shared.db import Connectable
 from shared.http import ok
 
 SSE_KEEPALIVE_SECONDS = 15.0
-SSE_POLL_SECONDS = 1.0
+SSE_POLL_SECONDS = 0.1
 MAX_QUESTION_CHARS = 2000
 MAX_SYMBOLS = 5
 MAX_TITLE_CHARS = 100
@@ -41,6 +41,11 @@ class MessageIn(BaseModel):
     clientRequestId: str = Field(min_length=1, max_length=64)
     question: str = Field(min_length=1, max_length=MAX_QUESTION_CHARS)
     symbols: list[str] = Field(default_factory=list, max_length=MAX_SYMBOLS)
+    chartClient: bool = False
+
+
+class ChartReceipt(BaseModel):
+    status: Literal["rendered", "applied", "failed"]
 
 
 class ConversationIn(BaseModel):
@@ -80,6 +85,7 @@ def _run_view(run: runs.RunRecord) -> dict[str, Any]:
     return {
         "runId": run.id,
         "conversationId": run.conversation_id,
+        "symbols": run.symbols,
         "status": run.status,
         "model": run.model,
         "confidence": run.confidence,
@@ -133,10 +139,12 @@ def build_router(pool: Connectable, starter: RunStarter) -> APIRouter:
         capped = min(max(limit, 1), MAX_MESSAGE_LIMIT)
         records = await runs.list_messages(pool, conversation_id, capped)
         active = await runs.get_active_run(pool, conversation_id)
-        return ok({
-            "items": [_message_view(m) for m in records],
-            "activeRunId": active.id if active else None,
-        })
+        return ok(
+            {
+                "items": [_message_view(m) for m in records],
+                "activeRunId": active.id if active else None,
+            }
+        )
 
     @router.patch("/conversations/{conversation_id}", response_model=None)
     async def rename_conversation(
@@ -195,6 +203,8 @@ def build_router(pool: Connectable, starter: RunStarter) -> APIRouter:
             return _envelope(409, "该会话已有进行中的运行，请等待完成", None)
 
         if created:
+            if body.chartClient:
+                await runs.append_event(pool, run.id, "chart_client", {"enabled": True})
             starter.start(run)
             return JSONResponse(
                 {"code": 0, "msg": "ok", "data": {"runId": run.id, "status": run.status}},
@@ -214,7 +224,23 @@ def build_router(pool: Connectable, starter: RunStarter) -> APIRouter:
         run = await runs.get_run(pool, user_id, run_id)
         if run is None:
             raise HTTPException(status_code=404, detail="运行不存在")
-        return ok(_run_view(run))
+        view = _run_view(run)
+        view["charts"] = await runs.chart_artifacts(pool, run_id)
+        view["trace"] = await runs.trace_events(pool, run_id)
+        return ok(view)
+
+    @router.post("/runs/{run_id}/charts/{chart_id}/result")
+    async def chart_result(
+        run_id: int,
+        chart_id: str,
+        body: ChartReceipt,
+        x_user_id: str | None = Header(default=None, alias="X-User-Id"),
+    ) -> dict[str, Any]:
+        if await runs.get_run(pool, _user_id(x_user_id), run_id) is None:
+            raise HTTPException(status_code=404, detail="运行不存在")
+        if not await runs.acknowledge_chart(pool, run_id, chart_id, body.status):
+            raise HTTPException(status_code=404, detail="分析图不存在")
+        return ok({"chartId": chart_id})
 
     @router.get("/runs/{run_id}/events")
     async def stream_events(
@@ -230,7 +256,7 @@ def build_router(pool: Connectable, starter: RunStarter) -> APIRouter:
         return StreamingResponse(
             _event_stream(pool, run_id, after, request),
             media_type="text/event-stream",
-            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+            headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"},
         )
 
     return router
@@ -251,6 +277,7 @@ async def _event_stream(
 ) -> AsyncIterator[str]:
     """Replay events after `after`, then poll until the run finishes or the client leaves."""
     cursor = after
+    yield ": connected\n\n"
     idle = 0.0
     while True:
         if await request.is_disconnected():

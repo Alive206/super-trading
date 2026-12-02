@@ -1,0 +1,47 @@
+syntax = "v1"
+
+type (
+	RealtimeTicketReq {
+		UserId int64 `header:"X-User-Id"`
+	}
+	RealtimeTicketResp {
+		Ticket    string `json:"ticket"`
+		ExpiresAt int64  `json:"expiresAt"`
+	}
+	RealtimeConnectReq {
+		Ticket string `form:"ticket"`
+	}
+	RealtimeSubscriptionsResp {
+		Symbols []string `json:"symbols"`
+	}
+	RealtimeSnapshot {
+		Symbol    string                 `json:"symbol"`
+		Quote     map[string]interface{} `json:"quote,optional"`
+		Intraday  map[string]interface{} `json:"intraday,optional"`
+		UpdatedAt int64                  `json:"updatedAt"`
+	}
+	RealtimePushReq {
+		Snapshots []RealtimeSnapshot `json:"snapshots"`
+	}
+	RealtimePushResp {
+		Accepted int `json:"accepted"`
+	}
+)
+
+@server (
+	prefix: /internal/account/realtime
+	group:  realtime
+)
+service account_center-api {
+	@handler realtimeTicket
+	post /ticket (RealtimeTicketReq) returns (RealtimeTicketResp)
+
+	@handler realtimeConnect
+	get /ws (RealtimeConnectReq)
+
+	@handler realtimeSubscriptions
+	get /subscriptions returns (RealtimeSubscriptionsResp)
+
+	@handler realtimePush
+	post /snapshots (RealtimePushReq) returns (RealtimePushResp)
+}

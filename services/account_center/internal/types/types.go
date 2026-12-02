@@ -42,6 +42,38 @@ type GetUserResp struct {
 	Username string `json:"username"`
 }
 
+type RealtimeConnectReq struct {
+	Ticket string `form:"ticket"`
+}
+
+type RealtimePushReq struct {
+	Snapshots []RealtimeSnapshot `json:"snapshots"`
+}
+
+type RealtimePushResp struct {
+	Accepted int `json:"accepted"`
+}
+
+type RealtimeSnapshot struct {
+	Symbol    string                 `json:"symbol"`
+	Quote     map[string]interface{} `json:"quote,optional"`
+	Intraday  map[string]interface{} `json:"intraday,optional"`
+	UpdatedAt int64                  `json:"updatedAt"`
+}
+
+type RealtimeSubscriptionsResp struct {
+	Symbols []string `json:"symbols"`
+}
+
+type RealtimeTicketReq struct {
+	UserId int64 `header:"X-User-Id"`
+}
+
+type RealtimeTicketResp struct {
+	Ticket    string `json:"ticket"`
+	ExpiresAt int64  `json:"expiresAt"`
+}
+
 type RegisterReq struct {
 	Username string `json:"username"`
 	Password string `json:"password"`
@@ -55,6 +87,11 @@ type RegisterResp struct {
 type RemoveWatchReq struct {
 	UserId int64  `header:"X-User-Id"`
 	Symbol string `path:"symbol"`
+}
+
+type ReorderWatchReq struct {
+	UserId  int64    `header:"X-User-Id"`
+	Symbols []string `json:"symbols"`
 }
 
 type SetUserLLMConfigReq struct {
@@ -73,6 +110,12 @@ type SetUserLLMConfigResp struct {
 	UpdatedAt   string `json:"updatedAt"`
 }
 
+type UpdateWatchReq struct {
+	UserId int64  `header:"X-User-Id"`
+	Symbol string `path:"symbol"`
+	Reason string `json:"reason"`
+}
+
 type VerifyCredentialReq struct {
 	Username string `json:"username"`
 	Password string `json:"password"`
@@ -83,10 +126,17 @@ type VerifyCredentialResp struct {
 	Username string `json:"username"`
 }
 
+type WatchlistItem struct {
+	Symbol   string `json:"symbol"`
+	Reason   string `json:"reason"`
+	Position int64  `json:"position"`
+}
+
 type WatchlistReq struct {
 	UserId int64 `header:"X-User-Id"`
 }
 
 type WatchlistResp struct {
-	Symbols []string `json:"symbols"`
+	Symbols []string        `json:"symbols"`
+	Items   []WatchlistItem `json:"items"`
 }

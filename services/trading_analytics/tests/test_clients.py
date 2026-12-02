@@ -23,6 +23,24 @@ class FixedSource:
         return addr
 
 
+async def test_explicit_source_rate_limit_is_not_retried() -> None:
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(503, json={"code": 50301, "msg": "限流", "data": None})
+
+    client = _client(httpx.MockTransport(handler))
+    try:
+        with pytest.raises(UpstreamError) as error:
+            await client.get("/fund-flow")
+        assert error.value.code == 50301
+        assert calls == 1
+    finally:
+        await client.aclose()
+
+
 def _client(handler: httpx.MockTransport, addrs: list[str] | None = None,
             retries: int = 2) -> ServiceClient:
     return ServiceClient(

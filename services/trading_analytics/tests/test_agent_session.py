@@ -21,7 +21,6 @@ import httpx
 import pytest
 import pytest_asyncio
 from fastapi import FastAPI
-from langchain_core.language_models.fake_chat_models import FakeListChatModel
 from langgraph.checkpoint.memory import MemorySaver
 
 from agent.routers.runs import build_router
@@ -29,6 +28,7 @@ from agent.services import runner
 from agent.store import runs
 from shared.db import Pool, create_pool
 from shared.http import install_handlers
+from tests.react_fakes import standard_model
 from tests.test_graph_behaviour import GOOD_ANSWER, FakeIngest, _bars, _news
 from tests.test_runner import FakeUser, _cfg
 
@@ -99,7 +99,7 @@ async def _new_run(pool: Pool, user_id: int, tag: str) -> runs.RunRecord:
 async def test_successful_run_streams_tokens_then_done(
     pool: Pool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    fake_llm = FakeListChatModel(responses=[GOOD_ANSWER])
+    fake_llm = standard_model(responses=[GOOD_ANSWER])
     monkeypatch.setattr(runner, "build_chat_model", lambda cfg, model: fake_llm)
     ingest = FakeIngest(bars_result=_bars(118.0), news_result=_news(3), hot_result=[])
     run = await _new_run(pool, USER_A, "tok")
@@ -110,13 +110,47 @@ async def test_successful_run_streams_tokens_then_done(
     tokens = [e.payload["text"] for e in events if e.event_type == "token"]
     assert tokens, "the analyst must emit token events"
     assert "".join(tokens) == GOOD_ANSWER
+    assert len(tokens) < len(GOOD_ANSWER) / 10, "batch token deltas before database writes"
     assert events[-1].event_type == "done"
+
+
+async def test_chart_is_streamed_before_feedback_and_final_answer_receives_receipt(
+    pool: Pool, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import asyncio
+
+    fake_llm = standard_model(responses=[GOOD_ANSWER], technical=True)
+    monkeypatch.setattr(runner, "build_chat_model", lambda cfg, model: fake_llm)
+    ingest = FakeIngest(bars_result=_bars(118.0, days=70), news_result=_news(3), hot_result=[])
+    run = await _new_run(pool, USER_A, "chart-feedback")
+    await runs.append_event(pool, run.id, "chart_client", {"enabled": True})
+    task = asyncio.create_task(runner.execute(_deps(pool, FakeUser(_cfg()), ingest), run))
+    try:
+        for _ in range(100):
+            events = await runs.events_after(pool, run.id, 0)
+            chart = next((e for e in events if e.event_type == "chart"), None)
+            if chart is not None:
+                await runs.acknowledge_chart(pool, run.id, chart.payload["id"], "rendered")
+                break
+            await asyncio.sleep(0.02)
+        else:
+            pytest.fail("chart must stream while research waits for feedback")
+        await asyncio.wait_for(task, 5)
+        result = await runs.get_run(pool, USER_A, run.id)
+        assert result is not None and result.result is not None
+        assert result.status == "succeeded"
+        technical = [e for e in result.result["evidence"] if e["kind"] == "technical"]
+        assert technical and "浏览器已渲染" in technical[0]["text"]
+    finally:
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
 
 
 async def test_successful_run_persists_assistant_reply_with_run_id(
     pool: Pool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    fake_llm = FakeListChatModel(responses=[GOOD_ANSWER])
+    fake_llm = standard_model(responses=[GOOD_ANSWER])
     monkeypatch.setattr(runner, "build_chat_model", lambda cfg, model: fake_llm)
     ingest = FakeIngest(bars_result=_bars(118.0), news_result=_news(3), hot_result=[])
     run = await _new_run(pool, USER_A, "persist")
@@ -128,6 +162,28 @@ async def test_successful_run_persists_assistant_reply_with_run_id(
     assert len(assistant) == 1
     assert assistant[0].run_id == run.id
     assert assistant[0].content == GOOD_ANSWER
+
+
+async def test_followup_receives_only_own_prior_complete_turn(
+    pool: Pool, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from agent.services.history import load_history
+
+    model = standard_model(responses=[GOOD_ANSWER])
+    monkeypatch.setattr(runner, "build_chat_model", lambda cfg, name: model)
+    first = await _new_run(pool, USER_A, "history-context")
+    await runner.execute(_deps(pool, FakeUser(_cfg()), FakeIngest(
+        bars_result=_bars(118.0), news_result=_news(3))), first)
+    second, _ = await runs.create_run_with_message(
+        pool, user_id=USER_A, conversation_id=first.conversation_id,
+        client_request_id="history-followup", question="它的资金流如何", symbols=[],
+    )
+    history = await load_history(pool, second)
+    assert len(history) == 2
+    assert history[-1]["symbols"] == ["600519.SH"]
+    assert all(item["content"] != second.question for item in history)
+    from dataclasses import replace
+    assert await load_history(pool, replace(second, user_id=USER_B)) == []
 
 
 async def test_failed_run_writes_no_assistant_message(
@@ -217,7 +273,7 @@ async def test_messages_report_active_run_until_it_finishes(
         during = await c.get(f"/internal/agent/conversations/{run.conversation_id}/messages")
     assert during.json()["data"]["activeRunId"] == run.id
 
-    fake_llm = FakeListChatModel(responses=[GOOD_ANSWER])
+    fake_llm = standard_model(responses=[GOOD_ANSWER])
     monkeypatch.setattr(runner, "build_chat_model", lambda cfg, model: fake_llm)
     ingest = FakeIngest(bars_result=_bars(118.0), news_result=_news(3), hot_result=[])
     await runner.execute(_deps(pool, FakeUser(_cfg()), ingest), run)

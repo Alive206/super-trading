@@ -28,12 +28,13 @@ class Evidence:
     """One citable fact. id is what the analyst cites, like [E3]."""
 
     id: str
-    kind: Literal["price", "news", "hot", "concept"]
+    kind: Literal["price", "news", "hot", "concept", "technical"]
     text: str
     source: str
     published: date | None = None
     # Numeric facts the critic checks against the answer text, keyed by a label.
     numbers: dict[str, float] = field(default_factory=dict)
+    url: str | None = None
 
 
 @dataclass(frozen=True)
@@ -120,6 +121,16 @@ def critique(
         allowed.update(item.numbers.values())
     # Citation tags like [E3] are identifiers, not figures. Remove them before reading numbers.
     prose = _CITE_RE.sub(" ", answer)
+    prose = re.sub(r"\bchart-[A-Za-z0-9-]+\b", " ", prose)
+    # Stock codes, calendar dates and indicator periods are identifiers, not price claims.
+    prose = re.sub(r"\b\d{6}\.(?:SH|SZ|BJ)\b|\b\d{4}-\d{2}-\d{2}\b", " ", prose)
+    prose = re.sub(r"\b(?:MA|RSI|EMA)\d+\b", " ", prose, flags=re.IGNORECASE)
+    # Compare compact Chinese units to the original shares/yuan numeric facts.
+    prose = re.sub(
+        r"(-?\d+(?:\.\d+)?)\s*(万|亿)(?:股|元|手)?",
+        lambda m: str(float(m[1]) * (10000 if m[2] == "万" else 100000000)),
+        prose,
+    )
     for match in _NUM_RE.findall(prose):
         value = float(match)
         if value in _ORDINALS or _is_date_like(match):

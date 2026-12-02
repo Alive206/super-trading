@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
+import type { AnalysisChart } from "@/components/chart/analysis-types";
+import { emptyRunProjection,projectRunEvent } from "../lib/run-projection";
 import {
   askQuestion,
   createConversation,
@@ -13,6 +15,7 @@ import {
   type Conversation,
   type Message,
   type RunView,
+  type ToolTrace,
 } from "@/api";
 
 const ACTIVE_KEY = "st_agent_conversation";
@@ -34,14 +37,6 @@ function storedConversationId(): number | null {
   return Number.isInteger(id) && id > 0 ? id : null;
 }
 
-function readText(data: unknown): string {
-  if (data && typeof data === "object" && "text" in data) {
-    const text = (data as { text: unknown }).text;
-    return typeof text === "string" ? text : "";
-  }
-  return "";
-}
-
 interface Props {
   symbol: string | null;
 }
@@ -53,6 +48,9 @@ export function useAnalysis({ symbol }: Props) {
   const [question, setQuestion] = useState("");
   const [running, setRunning] = useState(false);
   const [draft, setDraft] = useState("");
+  const [charts, setCharts] = useState<AnalysisChart[]>([]);
+  const [trace,setTrace]=useState<ToolTrace[]>([]);
+  const [chartRunId, setChartRunId] = useState<number | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [lastRun, setLastRun] = useState<RunView | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -65,6 +63,7 @@ export function useAnalysis({ symbol }: Props) {
     text: string;
     id: string;
     conversationId: number | null;
+    symbols: string;
   } | null>(null);
 
   const streamRef = useRef<{ stop: () => void } | null>(null);
@@ -88,15 +87,32 @@ export function useAnalysis({ symbol }: Props) {
       const current = () => generationRef.current === generation;
 
       setRunning(true);
+      setCharts([]);
+      setTrace([]);
+      setChartRunId(runId);
       setDraft("");
       setLastRun(null);
       setStatus("排队中");
+      let projection=emptyRunProjection();
 
       const stream = streamRunEvents(runId, (e) => {
         if (!current()) return;
-        if (e.event === "token") {
-          const text = readText(e.data);
-          if (text) setDraft((prev) => prev + text);
+        const previous=projection;
+        projection=projectRunEvent(projection,e);
+        if(previous===projection)return;
+        if(e.event==="trace"){
+          setTrace(projection.trace);
+          const active = [...projection.trace].reverse().find(step => step.status === "running");
+          setStatus(active?.title ?? "整理步骤结果");
+        } else if(e.event==="draft_reset"){
+          setDraft(projection.draft);
+        } else if (e.event === "token") {
+          setDraft(projection.draft);
+        } else if (e.event === "chart") {
+          const artifact = e.data as AnalysisChart;
+          setCharts(projection.charts);
+          setStatus("计算与绘制技术分析图");
+          window.dispatchEvent(new CustomEvent("st:agent-chart",{detail:{artifact,runId}}));
         } else if (e.event === "status" || e.event === "node") {
           setStatus("分析中");
         }
@@ -113,6 +129,14 @@ export function useAnalysis({ symbol }: Props) {
       for (let i = 0; i < 120 && current(); i++) {
         try {
           latest = await getRun(runId);
+          if (latest.trace?.length) setTrace(latest.trace);
+          if (latest.charts?.length) {
+            const ids = new Set(projection.charts.map((chart) => chart.id));
+            const additions = latest.charts.filter((chart)=>!ids.has(chart.id));
+            projection={...projection,charts:[...projection.charts,...additions]};
+            setCharts(projection.charts);
+            additions.forEach(artifact=>window.dispatchEvent(new CustomEvent("st:agent-chart",{detail:{artifact,runId}})));
+          }
         } catch (err) {
           if (current()) setError(errorMessage(err));
           break;
@@ -232,9 +256,11 @@ export function useAnalysis({ symbol }: Props) {
     setActiveId(id);
   }
 
-  async function submit() {
-    const text = question.trim();
-    if (!text || running || sendingRef.current) return;
+  async function submit(message = question, references: string[] = []) {
+    const text = message.trim();
+    if (!text || text.length > 2000 || running || sendingRef.current) return false;
+    const symbols = references.length ? [...new Set(references)] : symbol ? [symbol] : [];
+    if (symbols.length > 5) return false;
     sendingRef.current = true;
     setSending(true);
     setError(null);
@@ -252,22 +278,25 @@ export function useAnalysis({ symbol }: Props) {
       if (
         !retryRef.current ||
         retryRef.current.text !== text ||
+        retryRef.current.symbols !== symbols.join(",") ||
         retryRef.current.conversationId !== conversationId
       )
-        retryRef.current = { text, id: newRequestId(), conversationId };
+        retryRef.current = { text, id: newRequestId(), conversationId, symbols: symbols.join(",") };
       const accepted = await askQuestion(
         conversationId,
         retryRef.current.id,
         text,
-        symbol ? [symbol] : [],
+        symbols,
       );
       retryRef.current = null;
       setQuestion("");
       const result = await listMessages(conversationId);
       setMessages(result.items);
       void follow(accepted.runId, conversationId);
+      return true;
     } catch (err) {
       setError(errorMessage(err));
+      return false;
     } finally {
       sendingRef.current = false;
       setSending(false);
@@ -321,6 +350,9 @@ export function useAnalysis({ symbol }: Props) {
     running,
     sending,
     draft,
+    charts,
+    trace,
+    chartRunId,
     status,
     lastRun,
     error,

@@ -10,7 +10,6 @@ from typing import Any
 
 import pytest
 import pytest_asyncio
-from langchain_core.language_models.fake_chat_models import FakeListChatModel
 from langgraph.checkpoint.memory import MemorySaver
 
 from agent.clients.ingest import NewsRecord
@@ -19,6 +18,7 @@ from agent.services import runner
 from agent.store import runs
 from agent.tools.indicators import Bar
 from shared.db import Pool, create_pool
+from tests.react_fakes import standard_model
 from tests.test_graph_behaviour import GOOD_ANSWER, FakeIngest, _bars, _news
 
 DSN = os.environ.get("ST_TEST_DSN", "")
@@ -85,7 +85,7 @@ def _deps(pool: Pool, user: FakeUser, ingest: Any) -> runner.RunDeps:
 async def test_successful_run_ends_succeeded_with_answer_and_events(
     pool: Pool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    fake_llm = FakeListChatModel(responses=[GOOD_ANSWER])
+    fake_llm = standard_model(responses=[GOOD_ANSWER])
     monkeypatch.setattr(runner, "build_chat_model", lambda cfg, model: fake_llm)
     ingest = FakeIngest(bars_result=_bars(118.0), news_result=_news(3), hot_result=[])
     run = await _new_run(pool)
@@ -145,7 +145,7 @@ async def test_unexpected_exception_still_ends_failed_not_stuck(
         async def hot(self, *a: Any, **k: Any) -> list[Any]:
             raise RuntimeError("boom")
 
-    fake_llm = FakeListChatModel(responses=["x"])
+    fake_llm = standard_model(responses=["x"])
     monkeypatch.setattr(runner, "build_chat_model", lambda cfg, model: fake_llm)
     run = await _new_run(pool)
 
@@ -183,7 +183,7 @@ async def test_key_is_redacted_when_an_error_echoes_it(
 async def test_key_is_absent_from_events_and_result(
     pool: Pool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    fake_llm = FakeListChatModel(responses=[GOOD_ANSWER])
+    fake_llm = standard_model(responses=[GOOD_ANSWER])
     monkeypatch.setattr(runner, "build_chat_model", lambda cfg, model: fake_llm)
     ingest = FakeIngest(bars_result=_bars(118.0), news_result=_news(3), hot_result=[])
     run = await _new_run(pool)

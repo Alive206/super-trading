@@ -12,13 +12,13 @@
 
 | 维度 | 选型 |
 | --- | --- |
-| Go 业务 | go-zero（rest）：iam、账号中心、实时行情服务 |
+| Go 业务 | go-zero（rest）：iam、账号中心（含实时行情订阅与推送） |
 | Python 计算 | FastAPI + uvicorn：数据拉取服务、智能体服务（含回测） |
 | 智能体 | LangGraph |
 | 数据库 | PostgreSQL，全项目唯一数据库。单实例，每个服务独占一个库 |
 | 服务发现 | etcd，**仅**用于服务注册与发现 |
 | 服务间通信 | HTTP/JSON（行情 WebSocket 经 traefik 反代） |
-| 数据源 | Tushare / AkShare |
+| 数据源 | Tushare / AkShare；分时、报价与指数支持腾讯财经 / 新浪财经降级 |
 | 前端 | React 19、Vite 8、Tailwind CSS、shadcn/ui |
 
 ```
@@ -27,14 +27,13 @@
    ▼
 traefik :8880（宿主机）  统一入口：路由 + ForwardAuth 鉴权
    ├──► iam      :8883  (go-zero)   登录、签发 JWT、校验 token（ForwardAuth）──► super_trading（iam_*）
-   ├──► account_center :8881  (go-zero)   注册、账号密码校验、自选股、模型配置 ──► super_trading（account_*）
+   ├──► account_center :8881  (go-zero)   注册、账号密码校验、自选股、模型配置、行情 WS ──► super_trading（account_*）
    ├──► ingest   :8101  (FastAPI)   ──► super_trading（trade_market_*）
-   ├──► agent    :8102  (FastAPI)   ──► super_trading（trade_agent_*）
-   └──► realtime :8882  (go-zero)   行情 WS 扇出（尚未实现）
+   └──► agent    :8102  (FastAPI)   ──► super_trading（trade_agent_*）
 
 iam ──► account_center（校验账号密码）
 agent ──► ingest、account_center（取数）
-ingest ──► realtime（推送行情，拉取活跃订阅标的）
+ingest ──► account_center（推送行情，拉取活跃订阅标的）
 ```
 
 ### 进程与职责
@@ -43,8 +42,7 @@ ingest ──► realtime（推送行情，拉取活跃订阅标的）
 | --- | --- | --- | --- | --- | --- |
 | traefik | 镜像 | `deploy/traefik/` | 8880（宿主机） | 统一入口，路由，ForwardAuth，注入与剥离身份头 | 无 |
 | iam | Go | `services/iam/` | 8883 | 登录、签发 JWT、校验 token（ForwardAuth 端点）、角色 | `iam_` |
-| account_center | Go | `services/account_center/` | 8881 | 注册、账号密码校验（内部接口）、用户查询、自选股、模型配置 | `account_` |
-| realtime | Go | `services/realtime/` | 8882 | 行情订阅管理，WS 连接扇出 | 无（内存） |
+| account_center | Go | `services/account_center/` | 8881 | 注册、账号密码校验（内部接口）、用户查询、自选股、模型配置、行情订阅与 WS 扇出（内存） | `account_` |
 | ingest | Python | `services/trading_analytics/ingest/` | 8101 | 行情拉取与增量同步、K 线查询、新闻与板块取数、快照推送 | `trade_market_` |
 | agent | Python | `services/trading_analytics/agent/` | 8102 | LangGraph 分析、回测引擎、会话与运行事件流 | `trade_agent_` |
 
@@ -58,22 +56,22 @@ ingest ──► realtime（推送行情，拉取活跃订阅标的）
 
 | 调用方 | 被调方 | 用途 |
 | --- | --- | --- |
-| traefik | iam（ForwardAuth）、account_center、ingest、agent、realtime | 入口路由与鉴权 |
+| traefik | iam（ForwardAuth）、account_center、ingest、agent | 入口路由与鉴权 |
 | iam | account_center | 校验账号密码（`POST /internal/account/auth/verify`） |
-| agent | ingest | 智能分析与回测取数 |
+| agent | ingest | 智能分析与回测取数；读取日线、实时报价、分时、个股资金流与财务披露 |
 | agent | account_center | 读取生效的模型配置与自选股（只读） |
-| ingest | realtime | 推送行情快照；读取活跃订阅标的 |
+| ingest | account_center | 推送行情快照；读取各实例活跃订阅标的 |
 
 ### 硬边界
 
-- 浏览器只访问 traefik（宿主机 8880）。iam、account_center、ingest、agent、realtime 都在内网，不映射到宿主机。例外：traefik 控制台（Dashboard）映射到宿主机 `127.0.0.1:8080`，只供本机运维查看，不承载业务流量，不对外网开放。
+- 浏览器只访问 traefik（宿主机 8880）。iam、account_center、ingest、agent 都在内网，不映射到宿主机。例外：traefik 控制台（Dashboard）映射到宿主机 `127.0.0.1:8080`，只供本机运维查看，不承载业务流量，不对外网开放。
 - 认证由 iam 负责。浏览器请求先经 traefik 的 ForwardAuth 调 iam 校验 JWT。通过后，traefik 把 iam 返回的 `X-User-Id`、`X-Username`、`X-Roles` 写入请求头转发给下游。下游只信任这三个头，且它们只来自 traefik。
 - 防伪造：traefik 在转发前删除客户端传入的 `X-User-Id`、`X-Username`、`X-Roles`，并注入共享密钥头 `X-Internal-Secret`（取值来自环境变量 `ST_INTERNAL_SECRET`）。下游服务校验该密钥，不匹配返回 401。密钥只放在 `deploy/.env`，不进入代码和 git。
 - 表前缀即归属：`account_*` 只由 account_center 读写，`iam_*` 只由 iam 读写，`trade_market_*` 只由 ingest 读写，`trade_agent_*` 只由 agent 读写。跨前缀的读写禁止，数据通过 HTTP 获取。
 - 同一前缀内允许外键。跨前缀外键禁止。
 - `/internal/*` 路径只供内网服务间调用。traefik 采用白名单：只有 `routes.yml` 里列出的浏览器路径才有路由，其余路径（包括 `/internal/*` 与运维接口）返回 404。新增浏览器接口必须显式加路由，不用 `PathPrefix` 整段放行服务前缀。
 - etcd 只做服务发现，不做配置中心、分布式锁、消息队列。
-- Go 与 Python 之间只用 HTTP/JSON。不引入 gRPC、MQ、Redis。WS 只用于 realtime 对浏览器的推送。
+- Go 与 Python 之间只用 HTTP/JSON。不引入 gRPC、MQ、Redis。WS 只用于 account_center 对浏览器的行情推送。
 - 本项目不做交易下单。遇到下单、委托、持仓变更、资金划转相关的接口或代码时，停止并与用户确认。
 - 任一条边界变更（如引入配置中心或 MQ），先改本文件，再改代码。
 
@@ -83,7 +81,7 @@ ingest ──► realtime（推送行情，拉取活跃订阅标的）
 - **登录**：浏览器 → traefik `/v1/iam/login` → iam 调 account_center `/internal/account/auth/verify` 校验密码 → iam 签发 JWT。注册仍走 account_center（`/v1/account/auth/register`，不鉴权）。
 - **智能分析与回测**（长任务）：浏览器 → traefik `/v1/agent/conversations`、`/v1/agent/runs` → 鉴权 → agent 返回 `jobId`。其余 agent 路径不对浏览器开放。SSE 事件流直连 agent，traefik 不做超时切断。
 - **自选股与模型配置**：agent 调用 account_center 的内部只读接口获取。明文 Key 只在内网传输，不经过 traefik，不写入任何持久化存储、事件或 checkpoint。
-- **实时行情**：ingest 在交易时段拉取快照，批量 POST 给 realtime。浏览器经 traefik 连接 realtime 的 WS，realtime 只向已订阅的连接扇出。
+- **实时行情**：浏览器经 traefik ForwardAuth 调 `POST /v1/account/realtime/ticket` 获取30秒一次性凭证，再经 traefik `GET /v1/account/realtime/ws?ticket=...` 建立 WS；WS 路由剥离身份头并注入内部密钥，account_center 校验一次性凭证及 Origin（握手无需长期 JWT URL）。连接最长1小时，ping/pong、慢连接断开与订阅上限由 account_center 管理。ingest 经 etcd 缓存发现 account_center 所有实例，HTTP/JSON查询各实例活跃订阅并按实例批量推送报价/分时快照；仅内网共享密钥可调用，traefik不开放这些路径。已知休市日和非交易时段只对新订阅取一次快照；交易日历未知时仅冷启动取一次，不用星期几冒充开市。前端首屏/历史分时仍走HTTP，WS健康后停止定时轮询，断线降级轮询并自动重连。
 
 ---
 
@@ -118,18 +116,18 @@ super-trading/
 │       ├── account_center.api          # 主文件：info + import 各组文件，不写接口
 │       ├── account.api                 # 组 account：注册、账号密码校验、用户查询
 │       ├── watchlist.api               # 组 watchlist：自选股
-│       └── llmconfig.api               # 组 llmconfig：模型配置
+│       ├── llmconfig.api               # 组 llmconfig：模型配置
+│       └── realtime.api                # 组 realtime：行情凭证、WS 与内部快照
 │
 ├── services/                           # ★ 业务子系统，一个子系统一个目录
 │   ├── iam/                            # Go：登录、签发 JWT、ForwardAuth 校验、角色
 │   │   ├── iam.go                      # 入口：内部密钥中间件、etcd 注册
 │   │   ├── etc/iam-api.yaml
 │   │   └── internal/{config,handler/auth,logic/auth,svc,types}
-│   ├── account_center/                 # Go：注册、账号密码校验、用户查询、自选股、模型配置
+│   ├── account_center/                 # Go：账号、自选股、模型配置、实时行情订阅与 WS
 │   │   ├── accountcenter.go            # 入口（goctl 按 service 名生成，下划线被去掉）
 │   │   ├── etc/accountcenter-api.yaml
-│   │   └── internal/{config,handler/{account,watchlist,llmconfig},logic/...,svc,types,domain}
-│   ├── realtime/                       # Go：行情订阅与 WS 扇出（未实现，接口待建 api/realtime/）
+│   │   └── internal/{config,handler/{account,watchlist,llmconfig,realtime},logic/...,svc,types,domain}
 │   └── trading_analytics/              # Python：统一一个 uv 项目，内含 ingest、agent
 │       ├── pyproject.toml
 │       ├── uv.lock
@@ -265,7 +263,7 @@ go-zero 的 `discov.Publisher` 写入的 key 是 `{key}/{leaseID}`，消费方�
 /super-trading/{service}/{leaseID}  →  "10.0.0.5:8101"
 ```
 
-- `service` 取值：`iam`、`account_center`、`realtime`、`ingest`、`agent`
+- `service` 取值：`iam`、`account_center`、`ingest`、`agent`
 - value 为**可直接连接的 `ip:port`**（不带 scheme）
 - etcd 必须开启 gRPC gateway（Python 走 `/v3/*` HTTP 接口）：
 
@@ -280,8 +278,7 @@ etcd --enable-grpc-gateway --listen-client-urls http://0.0.0.0:2379 --advertise-
 | traefik | 否 | 文件 provider 静态配置，地址写在 `deploy/traefik/dynamic/routes.yml` |
 | iam | 是 | account_center（校验密码、查用户名） |
 | account_center | 是 | 无 |
-| realtime | 是 | 无 |
-| ingest | 是（单实例部署） | realtime（推送快照） |
+| ingest | 是（单实例部署） | account_center（推送快照与活跃订阅） |
 | agent | 是 | ingest（取数）、account_center（自选股与模型配置，只读） |
 
 与调用白名单保持一致。新增发现关系时，先改第 1 节的白名单。
@@ -433,10 +430,19 @@ app = FastAPI(lifespan=lifespan)
 
 ### 5.5 Go 调用 Python 的约定
 
+Agent 分析采用一个 ReAct 主图：prepare → agent → tools → observe → agent，候选答案经 validate 后 finalize；技术研究封装为 analyze_technical 工具，内部使用取数、计算、绘图与回执子图。报价、新闻、资金流等按模型选择调用，不再固定全量预取。新增能力优先注册工具，复杂执行过程可封装子图。节点与工具的开始、增量结果、完成、失败都经持久化 SSE 展示，保留 callId、parentId、node、tool 与 seq，不输出模型私有 reasoning。
+
+运行依赖通过 LangGraph runtime context 注入，configurable 只放 thread_id 等非敏感标识；会话历史按本人权限有界加载，旧证据不能冒充本轮证据。默认每次最多8次模型调用、12次工具调用、3个并发读工具、180秒总时限并预留30秒收尾，技术工具仍最多3次、每标的2张图。单项市场数据含重试最多6秒，图表回执最多6秒。预算耗尽关闭工具，输出已有证据或明确缺失；不支持function calling时明确失败。首版运行器仍为单执行进程，checkpoint不代表自动恢复。
+
 - 用 `pkg/xhttp` 统一构造客户端，**必须设超时**：查询类默认 5s，智能分析与回测类由 agent 异步返回，不超过 10s。
 - 地址通过 `discovery.Watch` 缓存到本地原子值，请求时轮询，**不要每次请求都连 etcd**。
 - 失败重试 ≤ 2 次，仅对幂等 GET 重试。
 - 透传 `X-Request-Id`，便于跨语言串联日志。
+- 实时行情推送契约：浏览器 WS 消息 `subscribe` 携带股票 symbols（最多50个，替换当前订阅）；服务回 `subscribed` 后按 `snapshot` 推送 symbol/quote/intraday/updatedAt，价格与成交量单位保持既有HTTP口径。连接断开立即移除订阅；每标的保留最后快照供新订阅回放。ingest 每15秒按活跃集合合并取源，所有快照按实例拥有的订阅发送，不广播API Key或请求头。
+- Agent 分析继续通过 ingest 的既有 HTTP 接口取数；每项补充数据最多等待 6 秒，失败只记录缺失，不生成替代事实。消息来源按本人运行的 `result.evidence` 查看，保留证据编号用于校验，界面展示中文方向与来源角标。
+- 个股资金流工具使用 `/internal/market/stocks/{symbol}/fund-flow?includeSector=false`，只读取个股主力资金流及实际日期。浏览器默认仍可带行业补充，但行业等待最多1秒，不阻断个股结果；个股取源总预算4.3秒，单次1.5秒、最多重试1次，低于服务HTTP的5秒与工具6秒。东方财富明确限流不即时重试，冷却300秒；限流返回503/50301，agent保留中文限流原因且不做HTTP重试。缺数据不填零，不将行业资金流替代个股资金流。
+- 技术研究节点按情景选择 MA/EMA/BOLL/MACD/RSI/KDJ/WR/CCI/ATR/OBV/VOL 与斐波那契、候选支撑阻力、趋势拟合、区间测量。模型统一使用 Responses API（store=false），解析 text/output_text 块而不输出 reasoning。分析图采用独立日线及实际复权口径，通过 run 的 `chart` SSE 事件下发，浏览器自动在当前同标的主图切日线、对齐实际复权并应用指标和绘图，经 `POST /v1/agent/runs/{runId}/charts/{chartId}/result` 回传 rendered/applied/failed 状态。计算结果和论点进入证据，图形锚点及曲线只存 `trade_agent_run_event`，不进 checkpoint；用户工作区绘图仍由前端本地保存。每次运行最多三次技术工具调用，每标的最多两张图，回执最多等待6秒，失败不冒充已绘制。不支持工具调用的模型使用显式标注的情景规则。trace事件包含稳定调用ID、时间、状态、参数/结果；SSE按seq回放去重，draft_reset替换上一轮草稿，文本增量批量写事件，浏览器呈现可展开调用链。
+- K 线 `/internal/market/stocks/{symbol}/bars` 支持排他的 `before=YYYY-MM-DD` 游标，返回 `hasMore`。历史缓存保存在 `trade_market_kline_bar`，不设过期或固定最早年份；缺页由 ingest 分段取源、落库后返回，图表向左滚动按需续载。上游实际历史起点与查询覆盖范围保存在 `trade_market_bar_cache`，失败不得标记覆盖。实时报价与历史复权价分开显示。
 
 ## 6. 编码约定
 
@@ -455,7 +461,7 @@ app = FastAPI(lifespan=lifespan)
 - 业务服务不做 JWT 校验。身份由 traefik 经 ForwardAuth 调 iam 得到，写入 `X-User-Id`、`X-Username`、`X-Roles` 后转发。
 - 所有 `/internal/*` 接口必须校验 `X-Internal-Secret`（`pkg/internalauth` 与 `services/trading_analytics/shared/internal_auth.py`），不匹配返回 401。
 - iam 持有 `AccessSecret` 用于签发与校验 JWT，并调 account_center 的 `/internal/account/auth/verify` 校验密码。
-- realtime 接受 traefik（WS 反代）和 ingest（`/internal/quotes`）的调用。
+- account_center 内置行情 Hub，接受 traefik（`/internal/account/realtime/ticket`、`/internal/account/realtime/ws`）及 ingest（仅内网 `/internal/account/realtime/subscriptions`、`/internal/account/realtime/snapshots`）调用。ticket 与 WS 首版共用单 account_center 实例的内存状态；多实例必须先补跨请求粘性/凭证路由，不能假设多个内存Hub共享订阅。行情数据仍归 ingest；Hub 不访问 trade_market_*，不存数据库。
 - 业务服务不得回显请求头。`X-Internal-Secret` 会出现在下游请求中，回显会泄露密钥。
 - 领域模型放 `internal/model/`（goctl 生成）与 `internal/domain/`（手写）。
 - 服务间的直连只能走第 1 节的调用白名单。白名单之外的数据获取需要先修改白名单，不得绕过。
@@ -541,7 +547,7 @@ curl -s http://127.0.0.1:2379/v3/kv/range \
   -X POST -d '{"key":"L3N1cGVyLXRyYWRpbmcv","range_end":"L3N1cGVyLXRyYWRpbmcw"}'
 ```
 
-冒烟顺序：`etcd` → `postgres` → 数据库迁移 → `services/trading_analytics`（ingest、agent）→ `services/account_center` → `services/iam` → `services/realtime` → `traefik` → `web`。
+冒烟顺序：`etcd` → `postgres` → 数据库迁移 → `services/trading_analytics`（ingest、agent）→ `services/account_center` → `services/iam` → `traefik` → `web`。
 
 ---
 
@@ -553,7 +559,7 @@ Conventional Commits：
 <type>(<scope>): <subject>
 
 type: feat | fix | refactor | perf | test | docs | chore | build
-scope: iam | account_center | realtime | ingest | agent | web | deploy | api
+scope: iam | account_center | ingest | agent | web | deploy | api
 ```
 
 示例：`feat(ingest): 增加周线 K 线同步`

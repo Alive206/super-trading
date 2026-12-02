@@ -24,7 +24,7 @@ from langchain_openai import ChatOpenAI
 from agent.clients.user import LLMConfig
 
 LLM_REQUEST_TIMEOUT_SECONDS = 60.0
-LLM_SDK_RETRIES = 2
+LLM_SDK_RETRIES = 0
 
 Resolver = Callable[..., list[tuple[Any, ...]]]
 
@@ -97,5 +97,8 @@ def build_chat_model(
         base_url=config.base_url,
         timeout=LLM_REQUEST_TIMEOUT_SECONDS,
         max_retries=LLM_SDK_RETRIES,
-        temperature=0,
+        max_completion_tokens=4096,
+        use_responses_api=True,
+        output_version="responses/v1",
+        store=False,
     )

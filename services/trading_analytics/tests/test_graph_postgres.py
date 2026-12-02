@@ -14,10 +14,11 @@ import sys
 
 import psycopg
 import pytest
-from langchain_core.language_models.fake_chat_models import FakeListChatModel
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 
 from agent.graph.nodes import build_graph
+from agent.graph.runtime import RunContext
+from tests.react_fakes import standard_model
 from tests.test_graph_behaviour import GOOD_ANSWER, TODAY, FakeIngest, _bars, _news
 
 DSN = os.environ.get("ST_TEST_DSN", "")
@@ -32,24 +33,17 @@ MARKER = "sk-PG-SECRET-MARKER-5c1e7a"
 
 
 async def _run_with_postgres(thread: str) -> dict[str, object]:
-    llm = FakeListChatModel(responses=[GOOD_ANSWER])
+    llm = standard_model(responses=[GOOD_ANSWER], api_key=MARKER)
     ingest = FakeIngest(bars_result=_bars(118.0), news_result=_news(3), hot_result=[])
     async with AsyncPostgresSaver.from_conn_string(DSN) as saver:
         await saver.setup()
         graph = build_graph(saver)
-        config = {
-            "configurable": {
-                "thread_id": thread,
-                "llm": llm,
-                "ingest": ingest,
-                "today": TODAY,
-                "request_id": "e2e",
-            }
-        }
-        result: dict[str, object] = await graph.ainvoke(
-            {"question": "600519 怎么看", "symbols": ["600519.SH"]}, config
+        config = {"configurable": {"thread_id": thread}}
+        result = await graph.ainvoke(
+            {"question": "600519 research", "symbols": ["600519.SH"]}, config,
+            context=RunContext(llm, ingest, "e2e", today=TODAY),
         )
-        return result
+        return dict(result)
 
 
 def _dump_all(dsn: str) -> str:
@@ -87,3 +81,26 @@ def test_api_key_is_absent_from_every_table_after_a_real_run() -> None:
     dump = _dump_all(DSN)
 
     assert MARKER not in dump, "API key leaked into the database"
+
+
+def test_chart_feedback_callback_and_model_secret_do_not_enter_postgres() -> None:
+    async def run() -> None:
+        async def feedback(chart_id: str) -> str:
+            return "浏览器已渲染"
+        async with AsyncPostgresSaver.from_conn_string(DSN) as saver:
+            await saver.setup()
+            graph = build_graph(saver)
+            config = {"configurable": {"thread_id": "chart-feedback-postgres"}}
+            result = await graph.ainvoke(
+                {"question": "趋势回撤", "symbols": ["600519.SH"]}, config,
+                context=RunContext(
+                    standard_model([GOOD_ANSWER], technical=True, api_key=MARKER),
+                    FakeIngest(bars_result=_bars(118.0, 70), news_result=_news(3)),
+                    "pg-chart", today=TODAY, chart_feedback=feedback,
+                ),
+            )
+            assert result["chart_ids"]
+            assert any("浏览器已渲染" in e["text"] for e in result["evidence"])
+            assert "'points':" not in repr(result)
+    asyncio.run(run())
+    assert MARKER not in _dump_all(DSN)

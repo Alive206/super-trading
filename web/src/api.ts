@@ -1,4 +1,5 @@
 import axios from 'axios'
+import type { AnalysisChart } from './components/chart/analysis-types'
 import { APIRequest } from '@/utils/request'
 import {
   clearAuthSession,
@@ -34,6 +35,58 @@ export interface Bar {
   close: number
   volume: number
   amount: number
+}
+
+export interface MinutePoint {
+  time: number
+  price: number
+  average: number | null
+  volume: number
+  amount: number
+}
+export interface IntradayData {
+  symbol: string
+  date: string | null
+  availableDates: string[]
+  points: MinutePoint[]
+  source: string
+}
+export interface LiveQuote {
+  symbol: string
+  price: number | null
+  previousClose: number | null
+  open: number | null
+  high: number | null
+  low: number | null
+  volume: number | null
+  amount: number | null
+  change: number | null
+  changePct: number | null
+  fetchedAt: number
+  source: string
+  average?: number | null
+  turnoverRate?: number | null
+  volumeRatio?: number | null
+  pe?: number | null
+  marketCap?: number | null
+  floatMarketCap?: number | null
+  bids?: DepthLevel[]
+  asks?: DepthLevel[]
+}
+export interface DepthLevel {
+  level: number
+  price: number | null
+  volume: number | null
+}
+export function getIntraday(symbol: string, date?: string): Promise<IntradayData> {
+  return request('GET', `/market/stocks/${encodeURIComponent(symbol)}/intraday${date ? `?date=${date}` : ''}`)
+}
+export function getQuote(symbol: string): Promise<LiveQuote> {
+  return request('GET', `/market/stocks/${encodeURIComponent(symbol)}/quote`)
+}
+
+export function createRealtimeTicket(): Promise<{ ticket: string; expiresAt: number }> {
+  return request('POST', '/account/realtime/ticket')
 }
 
 export class ApiError extends Error {
@@ -128,10 +181,20 @@ export async function getBars(symbol: string, period: Period, adjust: Adjust, li
   return (await getBarResult(symbol, period, adjust, limit)).bars
 }
 
-export async function getBarResult(symbol: string, period: Period, adjust: Adjust, limit = 500): Promise<{ bars: Bar[]; adjusted: boolean }> {
+export interface BarResult {
+  bars: Bar[]
+  adjusted: boolean
+  hasMore: boolean
+  nextBefore: string | null
+  cacheWarning?: string | null
+  historyStart?: string | null
+  listingDate?: string | null
+}
+export async function getBarResult(symbol: string, period: Period, adjust: Adjust, limit = 500, before?: string): Promise<BarResult> {
   const params = new URLSearchParams({ period, adjust, limit: String(limit) })
+  if (before) params.set('before', before)
   const path = `/market/stocks/${encodeURIComponent(symbol)}/bars?${params.toString()}`
-  return request<{ bars: Bar[]; adjusted: boolean }>('GET', path)
+  return request<BarResult>('GET', path)
 }
 
 // ---- 智能分析（agent）----
@@ -157,10 +220,25 @@ export interface RunView {
   status: 'queued' | 'running' | 'succeeded' | 'failed' | 'interrupted'
   model: string | null
   confidence: 'high' | 'medium' | 'low' | null
-  result: { answer: string; confidence: string; evidence: unknown[]; notes: string[] } | null
+  result: { answer: string; confidence: string; evidence: Evidence[]; notes: string[];
+    usage?: {modelCalls: number; toolCalls: number};
+    validation?: {passed: boolean; problems: string[]; confidenceBySymbol?: Record<string, string>}
+  } | null
   error: string | null
   createdAt: string
   finishedAt: string | null
+  charts?: AnalysisChart[]
+  trace?: ToolTrace[]
+}
+
+export interface Evidence {
+  id: string
+  kind: string
+  text: string
+  source: string
+  published: string | null
+  url?: string | null
+  numbers: Record<string, number>
 }
 
 export interface RunEvent {
@@ -168,6 +246,26 @@ export interface RunEvent {
   // status | node | token | done | error。token 的 data 为 { text }，只是草稿，最终答案以 GET 运行为准。
   event: string
   data: unknown
+}
+
+export interface ToolTrace {
+  id: string
+  title: string
+  status: 'running' | 'completed' | 'failed'
+  message: string
+  arguments?: unknown
+  result?: unknown
+  detail?: unknown
+  seq?: number
+  anchorSeq?: number
+  time?: number
+  callId?: string
+  parentId?: string
+  startedAt?: number
+  finishedAt?: number
+  kind?: 'node' | 'tool'
+  node?: string
+  tool?: string
 }
 
 export async function createConversation(title?: string): Promise<Conversation> {
@@ -209,11 +307,16 @@ export async function askQuestion(
     clientRequestId,
     question,
     symbols,
+    chartClient: true,
   })
 }
 
 export async function getRun(runId: number): Promise<RunView> {
   return request<RunView>('GET', `/agent/runs/${runId}`)
+}
+
+export function reportChartResult(runId: number, chartId: string, status: 'rendered' | 'applied' | 'failed') {
+  return request('POST', `/agent/runs/${runId}/charts/${encodeURIComponent(chartId)}/result`, { status })
 }
 
 // 读取运行事件流。使用 fetch 而不是 EventSource，因为 EventSource 无法携带 Authorization 头。
@@ -230,6 +333,11 @@ export function streamRunEvents(
   if (lastEventId > 0) headers['Last-Event-ID'] = String(lastEventId)
 
   const done = (async () => {
+    let cursor=lastEventId;
+    let failures=0;
+    while(!controller.signal.aborted){
+    if(cursor>0)headers['Last-Event-ID']=String(cursor);
+    try {
     const res = await fetch(`/v1/agent/runs/${runId}/events`, {
       headers,
       signal: controller.signal,
@@ -246,15 +354,30 @@ export function streamRunEvents(
     while (true) {
       const { value, done: finished } = await reader.read()
       if (finished) break
-      buffer += decoder.decode(value, { stream: true })
+      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g,'\n')
       let boundary = buffer.indexOf('\n\n')
       while (boundary !== -1) {
         const block = buffer.slice(0, boundary)
         buffer = buffer.slice(boundary + 2)
         const parsed = parseSseBlock(block)
-        if (parsed) onEvent(parsed)
+        if (parsed && parsed.id>cursor) {
+          cursor=parsed.id; failures=0; onEvent(parsed);
+          if(parsed.event==='done'||parsed.event==='error') {await reader.cancel();return}
+        }
         boundary = buffer.indexOf('\n\n')
       }
+    }
+    const run=await getRun(runId);
+    if(['succeeded','failed','interrupted'].includes(run.status))return;
+    } catch(err) {
+      if(controller.signal.aborted)return;
+      if(++failures>=4)throw err;
+    }
+    await new Promise<void>(resolve=>{
+      const finish=()=>{clearTimeout(timer);controller.signal.removeEventListener('abort',finish);resolve()};
+      const timer=setTimeout(finish,Math.min(500*2**failures,4000));
+      controller.signal.addEventListener('abort',finish,{once:true});
+    });
     }
   })().catch((err: unknown) => {
     if (controller.signal.aborted) return

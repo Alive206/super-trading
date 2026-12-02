@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { cn } from "@/lib/utils";
 import {
   Dialog,
   DialogContent,
@@ -15,6 +16,7 @@ export function AppDialog({
   children,
   icon,
   footer,
+  className,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -23,10 +25,11 @@ export function AppDialog({
   children: ReactNode;
   icon?: ReactNode;
   footer?: ReactNode;
+  className?: string;
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="common-dialog">
+      <DialogContent className={cn("common-dialog", className)}>
         <DialogHeader className="common-dialog-header">
           {icon && (
             <span className="dialog-title-icon" aria-hidden="true">

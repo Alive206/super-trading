@@ -49,6 +49,22 @@ http:
         replacement: "/internal/$1"
 
   routers:
+    account-realtime-ticket:
+      rule: 'Path(`/v1/account/realtime/ticket`)'
+      entryPoints: [web]
+      service: account_center
+      middlewares: [strip-identity, internal-secret, forward-auth, to-internal]
+    # Native browser WebSocket authenticates with a 30-second one-use ticket.
+    account-realtime-ws:
+      rule: 'Path(`/v1/account/realtime/ws`)'
+      entryPoints: [web]
+      service: account_center
+      middlewares: [strip-identity, internal-secret, to-internal]
+    market-workspace:
+      rule: 'Path(`/v1/market/workspace/boards`) || Path(`/v1/market/workspace/reports`) || Path(`/v1/market/workspace/ipos`) || PathRegexp(`^/v1/market/workspace/(charts|profiles)/[0-9]{6}\.(SH|SZ|BJ)$`) || PathRegexp(`^/v1/market/workspace/boards/(industry|concept)/BK[0-9]{4}/members$`)'
+      entryPoints: [web]
+      service: ingest
+      middlewares: [strip-identity, internal-secret, forward-auth, to-internal]
     # iam 登录：不鉴权，直接转给 iam。
     iam-login:
       rule: "Path(`/v1/iam/login`)"
@@ -68,7 +84,7 @@ http:
     # 浏览器可用的自选股接口：鉴权后转给 account_center。只放行列出的路径，
     # 其余 /v1/account/* 不建路由（404）。auth/verify、users/{id}、llm-config/effective 只供内网调用。
     account:
-      rule: "PathPrefix(`/v1/account/watchlist`)"
+      rule: 'Path(`/v1/account/watchlist`) || Path(`/v1/account/watchlist/order`) || PathRegexp(`^/v1/account/watchlist/[0-9]{6}\.(SH|SZ|BJ)$`)'
       entryPoints: [web]
       service: account_center
       middlewares: [strip-identity, internal-secret, forward-auth, to-internal]
@@ -81,17 +97,17 @@ http:
       service: account_center
       middlewares: [strip-identity, internal-secret, forward-auth, to-internal]
 
-    # 行情与新闻。只放行浏览器需要的两组接口。任务接口（/internal/jobs，回填与日更）
+    # 行情与新闻。股票接口逐路径放行；任务接口（/internal/jobs，回填与日更）
     # 与 /v1/market/jobs 不建路由，只供内网调用，待管理员功能设计后再开放。
     market:
-      rule: "PathPrefix(`/v1/market/stocks`) || PathPrefix(`/v1/market/news`)"
+      rule: 'Path(`/v1/market/stocks/search`) || Path(`/v1/market/stocks/indices`) || Path(`/v1/market/stocks/sectors`) || PathRegexp(`^/v1/market/stocks/sectors/BK[0-9]{4}/history$`) || PathRegexp(`^/v1/market/stocks/[0-9]{6}\.(SH|SZ|BJ)/(bars|sync|intraday|quote|fund-flow)$`) || PathRegexp(`^/v1/market/stocks/[0-9]{6}\.(SH|SZ|BJ)/research/(leaderboard|margin|financials)$`) || PathPrefix(`/v1/market/news`)'
       entryPoints: [web]
       service: ingest
       middlewares: [strip-identity, internal-secret, forward-auth, to-internal]
 
     # 智能分析会话与运行。只放行会话、运行及 SSE 事件流。healthz 不对浏览器开放。
     agent:
-      rule: "PathPrefix(`/v1/agent/conversations`) || PathPrefix(`/v1/agent/runs`)"
+      rule: 'Path(`/v1/agent/conversations`) || PathRegexp(`^/v1/agent/conversations/[0-9]+(/messages)?$`) || PathRegexp(`^/v1/agent/runs/[0-9]+(/events|/charts/chart-[A-Za-z0-9-]+/result)?$`)'
       entryPoints: [web]
       service: agent
       middlewares: [strip-identity, internal-secret, forward-auth, to-internal]
@@ -111,5 +127,7 @@ http:
           - url: "http://host.docker.internal:8101"
     agent:
       loadBalancer:
+        responseForwarding:
+          flushInterval: -1ms
         servers:
           - url: "http://host.docker.internal:8102"

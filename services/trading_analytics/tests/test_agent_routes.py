@@ -145,6 +145,7 @@ async def test_run_status_is_visible_only_to_owner(app_and_pool: Any) -> None:
         other = await c.get(f"/internal/agent/runs/{run_id}")
     assert own.status_code == 200
     assert own.json()["data"]["status"] == "queued"
+    assert own.json()["data"]["symbols"] == ["600519.SH"]
     assert other.status_code == 404
 
 
@@ -199,3 +200,35 @@ async def test_events_stream_is_hidden_from_other_users(app_and_pool: Any) -> No
     async with _client(app, USER_B) as c:
         resp = await c.get(f"/internal/agent/runs/{run.id}/events")
     assert resp.status_code == 404
+
+
+async def test_chart_receipts_are_owned_idempotent_and_sequence_safe(app_and_pool: Any) -> None:
+    import asyncio
+
+    app, pool, _ = app_and_pool
+    conv = await _conversation(pool, USER_A)
+    run, _ = await runs.create_run_with_message(
+        pool, user_id=USER_A, conversation_id=conv, client_request_id="chart-receipt",
+        question="q", symbols=["600519.SH"],
+    )
+    chart_id = f"chart-{run.id}-1"
+    artifact = {"id": chart_id, "symbol": "600519.SH", "series": [], "drawings": []}
+    await runs.append_event(pool, run.id, "chart", artifact)
+    path = f"/internal/agent/runs/{run.id}/charts/{chart_id}/result"
+    async with _client(app, USER_B) as other:
+        assert (await other.post(path, json={"status": "rendered"})).status_code == 404
+    async with _client(app, USER_A) as owner:
+        replies = await asyncio.gather(
+            owner.post(path, json={"status": "rendered"}),
+            owner.post(path, json={"status": "rendered"}),
+            runs.append_event(pool, run.id, "node", {"node": "research"}),
+        )
+        assert replies[0].status_code == replies[1].status_code == 200
+        assert (await owner.post(path, json={"status": "invented"})).status_code == 422
+        unknown = path.replace(chart_id, "chart-unknown-1")
+        assert (await owner.post(unknown, json={"status": "rendered"})).status_code == 404
+        view = (await owner.get(f"/internal/agent/runs/{run.id}")).json()["data"]
+        assert view["charts"] == [artifact]
+    events = await runs.events_after(pool, run.id, 0)
+    assert len([e for e in events if e.event_type == "chart_result"]) == 1
+    assert [e.seq for e in events] == list(range(1, len(events)+1))

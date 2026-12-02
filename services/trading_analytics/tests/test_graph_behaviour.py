@@ -9,12 +9,13 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Any
 
-from langchain_core.language_models.fake_chat_models import FakeListChatModel
 from langgraph.checkpoint.memory import MemorySaver
 
 from agent.clients.ingest import HotRecord, NewsRecord
 from agent.graph.nodes import build_graph
+from agent.graph.runtime import RunContext
 from agent.tools.indicators import Bar
+from tests.react_fakes import ScriptedModel, call, standard_model
 
 TODAY = date(2026, 11, 28)
 
@@ -41,6 +42,9 @@ class FakeIngest:
             raise self.hot_result
         return list(self.hot_result or [])
 
+    async def snapshot(self, symbol: str, kind: str, request_id: str) -> dict[str, Any]:
+        return {}
+
 
 def _bars(last_close: float, days: int = 20) -> list[Bar]:
     start = TODAY - timedelta(days=days - 1)
@@ -62,20 +66,20 @@ def _news(n: int, published: date = TODAY) -> list[NewsRecord]:
 
 def _run(llm_responses: list[str], ingest: FakeIngest, symbols: list[str] | None = None,
          question: str = "600519 怎么看",
-         thread: str = "t1") -> tuple[dict[str, Any], FakeListChatModel]:
+         thread: str = "t1") -> tuple[dict[str, Any], ScriptedModel]:
     import asyncio
 
-    llm = FakeListChatModel(responses=llm_responses)
+    llm = standard_model(responses=llm_responses)
     graph = build_graph(MemorySaver())
-    config = {"configurable": {"thread_id": thread, "llm": llm, "ingest": ingest,
-                               "today": TODAY, "request_id": "req"}}
+    config = {"configurable": {"thread_id": thread}, "recursion_limit": 64}
     state = {"question": question, "symbols": symbols if symbols is not None else ["600519.SH"]}
-    out = asyncio.run(graph.ainvoke(state, config))
+    context = RunContext(llm=llm, ingest=ingest, today=TODAY, request_id="req")
+    out = asyncio.run(graph.ainvoke(state, config, context=context))
     return out, llm
 
 
 GOOD_ANSWER = (
-    "结论：短期中性。收盘价 118.00 元 [E1]，近期有新闻 [E2] [E3]。"
+    "结论：短期中性。收盘价 118.00 元 [E1]，近期有新闻 [E3] [E4]。"
     "情景一：突破则看涨。情景二：跌破则看跌。仅供研究参考，不构成投资建议。"
 )
 
@@ -113,7 +117,7 @@ def test_price_failure_lowers_confidence_and_says_so() -> None:
     )
     out, _ = _run([GOOD_ANSWER], ingest)
     assert out["confidence"] == "low"
-    assert any("行情" in n for n in out["notes"])
+    assert any("日线" in n for n in out["notes"])
 
 
 def test_news_failure_is_medium_not_invented() -> None:
@@ -133,39 +137,45 @@ def test_old_news_is_excluded_from_evidence() -> None:
     assert all(e["kind"] != "news" for e in out["evidence"])
 
 
-def test_question_without_symbol_or_market_keyword_is_refused() -> None:
-    ingest = FakeIngest()
-    calls = {"llm": 0}
-
-    class CountingLLM(FakeListChatModel):
-        def _generate(self, *args: Any, **kwargs: Any) -> Any:
-            calls["llm"] += 1
-            return super()._generate(*args, **kwargs)
-
+def test_simple_question_can_answer_without_fetching_everything() -> None:
     import asyncio
-
+    llm = ScriptedModel(["请提供股票名称或代码。"])
     graph = build_graph(MemorySaver())
-    config = {"configurable": {"thread_id": "refuse", "llm": CountingLLM(responses=[GOOD_ANSWER]),
-                               "ingest": ingest, "today": TODAY, "request_id": "r"}}
-    out = asyncio.run(graph.ainvoke({"question": "你好", "symbols": []}, config))
+    out = asyncio.run(graph.ainvoke(
+        {"question": "帮我分析一下", "symbols": []},
+        {"configurable": {"thread_id": "clarify"}},
+        context=RunContext(llm, FakeIngest(), "clarify", today=TODAY),
+    ))
+    assert out["tool_calls"] == 0
+    assert not out["evidence"]
+    assert "股票名称" in out["final"]
 
-    assert out["confidence"] == "low"
-    assert "指定一个标的" in out["final"]
-    assert calls["llm"] == 0, "the model must not be called for a refused question"
 
-
-def test_market_question_without_symbol_uses_hot_list() -> None:
+def test_market_question_without_symbol_uses_model_selected_hot_list() -> None:
+    import asyncio
     hot = [HotRecord(rank=1, symbol="600410.SH", name="华胜天成", last_price=20.9, change_pct=10.0)]
-    ingest = FakeIngest(hot_result=hot)
-    out, _ = _run([GOOD_ANSWER], ingest, symbols=[], question="今天市场热点是什么")
+    llm = ScriptedModel([call("get_hot_stocks"), "榜单有华胜天成 [E1]。"])
+    out = asyncio.run(build_graph(MemorySaver()).ainvoke(
+        {"question": "今天市场热点是什么", "symbols": []},
+        {"configurable": {"thread_id": "hot"}},
+        context=RunContext(llm, FakeIngest(hot_result=hot), "hot", today=TODAY),
+    ))
     assert any(e["kind"] == "hot" for e in out["evidence"])
+    assert out["tool_calls"] == 1
 
 
 def test_api_key_never_appears_in_checkpoint_state() -> None:
-    # The chat model object is passed through configurable, which the checkpointer drops.
-    # State must not carry any model text that would contain a key.
+    import asyncio
     marker = "sk-MARKER-NEVER-IN-STATE-9231"
-    ingest = FakeIngest(bars_result=_bars(118.0), news_result=_news(3), hot_result=[])
-    out, _ = _run([GOOD_ANSWER], ingest)
-    assert marker not in repr(out)
-    assert not any(marker in str(v) for v in out.values())
+    llm = standard_model([GOOD_ANSWER], api_key=marker)
+    saver = MemorySaver()
+    graph = build_graph(saver)
+    cfg = {"configurable": {"thread_id": "secret"}}
+    async def run() -> Any:
+        result = await graph.ainvoke({"question": "研究", "symbols": ["600519.SH"]}, cfg,
+            context=RunContext(llm, FakeIngest(bars_result=_bars(118), news_result=_news(3)),
+                               "secret", today=TODAY))
+        snapshots = [item async for item in saver.alist(None)]
+        assert marker not in repr(snapshots)
+        return result
+    assert marker not in repr(asyncio.run(run()))

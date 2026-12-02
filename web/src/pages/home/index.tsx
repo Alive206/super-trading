@@ -52,7 +52,7 @@ export default function HomePage() {
         onReset={() => panels.reset("chat")}
       >
         <ChatPanel
-          symbol={market.selected.symbol}
+          stock={market.selected}
           onHide={() => panels.toggle("chat", true)}
         />
       </ResizablePanel>

@@ -119,7 +119,8 @@ def create_app() -> FastAPI:
 
     @app.get("/healthz")
     async def healthz() -> dict[str, Any]:
-        return ok({"status": "up"})
+        return ok({"status": "up", "protocol": "responses/v1", "chartTools": True,
+                   "eventProjection": 1, "architecture": "react", "subgraphs": ["technical"]})
 
     app.include_router(build_router(_PoolRef(app), _StarterRef(app)))
     return app

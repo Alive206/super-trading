@@ -34,10 +34,21 @@ func (l *AddWatchlistLogic) AddWatchlist(req *types.AddWatchReq) (*types.Watchli
 	if !symbolPattern.MatchString(symbol) {
 		return nil, response.NewCodeError(http.StatusBadRequest, response.CodeBadRequest, "标的代码格式应为 600519.SH")
 	}
-	_, err := l.svcCtx.DB.Exec(l.ctx,
-		`INSERT INTO account_watchlist (user_id, symbol) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+	tx, err := l.svcCtx.DB.Begin(l.ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(l.ctx)
+	if _, err = tx.Exec(l.ctx, `SELECT id FROM account_user WHERE id=$1 FOR UPDATE`, req.UserId); err != nil {
+		return nil, err
+	}
+	_, err = tx.Exec(l.ctx,
+		`INSERT INTO account_watchlist (user_id, symbol, position) SELECT $1, $2, COALESCE(MAX(position),0)+1 FROM account_watchlist WHERE user_id=$1 ON CONFLICT DO NOTHING`,
 		req.UserId, symbol)
 	if err != nil {
+		return nil, err
+	}
+	if err = tx.Commit(l.ctx); err != nil {
 		return nil, err
 	}
 	return NewListWatchlistLogic(l.ctx, l.svcCtx).ListWatchlist(&types.WatchlistReq{UserId: req.UserId})

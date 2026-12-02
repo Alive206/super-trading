@@ -15,6 +15,7 @@ type ServiceContext struct {
 	DB     *pgxpool.Pool
 	// ConfigKey 是模型 API Key 的 AES-256 主密钥，启动时校验长度，不合法则拒绝启动。
 	ConfigKey []byte
+	Realtime  *domain.RealtimeHub
 }
 
 func NewServiceContext(c config.Config) *ServiceContext {
@@ -31,5 +32,6 @@ func NewServiceContext(c config.Config) *ServiceContext {
 		Config:    c,
 		DB:        pool,
 		ConfigKey: key,
+		Realtime:  domain.NewRealtimeHub(),
 	}
 }

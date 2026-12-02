@@ -119,3 +119,22 @@ test('market adapter uses Shanghai trading dates and keeps shares/yuan units int
   assert.equal(data.turnover, 110000)
   assert.deepEqual(chartPeriod('quarter'), { type: 'month', span: 3 })
 })
+
+test('agent drawings preserve manual drawings, replay idempotently and undo as one edit', () => {
+  const storage = memory(); writeDrawings(storage, 'key', [record()])
+  const controller = new DrawingController(storage, 'key'), chart = fakeChart()
+  chart.getDataList = () => record().points.map(point => ({timestamp:point.timestamp}))
+  controller.attach(chart)
+  const drawings = [{ name: 'stFibonacci', points: record().points }]
+  controller.applyAnalysis('chart-123-1', drawings)
+  assert.equal(controller.getSnapshot().records.length, 2)
+  controller.applyAnalysis('chart-123-1', drawings)
+  assert.equal(controller.getSnapshot().records.length, 2)
+  assert.equal(controller.getSnapshot().undoCount, 1)
+  assert.deepEqual(controller.getSnapshot().records[0], record())
+  assert.equal(controller.getSnapshot().records[1].agentChartId, 'chart-123-1')
+  assert.throws(() => controller.applyAnalysis('chart-123-2', [{name: 'bad', points: []}]))
+  assert.throws(() => controller.applyAnalysis('chart-123-2', [{name: 'segment', points: [{timestamp:1,value:10}]}]))
+  controller.undo()
+  assert.deepEqual(controller.getSnapshot().records, [record()])
+})

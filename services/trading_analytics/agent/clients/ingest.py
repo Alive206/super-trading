@@ -44,6 +44,23 @@ class IngestClient:
     def __init__(self, client: ServiceClient) -> None:
         self._client = client
 
+    async def search(self, query: str, request_id: str) -> list[dict[str, Any]]:
+        data = await self._client.get(
+            "/internal/market/stocks/search", params={"q": query, "limit": 10},
+            headers=_headers(request_id),
+        )
+        return _items(data)
+
+    async def overview(self, kind: str, request_id: str) -> dict[str, Any]:
+        if kind not in {"indices", "sectors"}:
+            raise ValueError("unknown market overview")
+        data = await self._client.get(
+            f"/internal/market/stocks/{kind}", headers=_headers(request_id),
+        )
+        if not isinstance(data, dict):
+            raise ValueError("invalid market overview")
+        return data
+
     async def bars(self, symbol: str, limit: int, request_id: str) -> list[Bar]:
         """Daily forward-adjusted bars, oldest first."""
         data = await self._client.get(
@@ -59,11 +76,29 @@ class IngestClient:
                 low=float(b["low"]),
                 close=float(b["close"]),
                 volume=float(b["volume"]),
+                amount=float(b["amount"]) if b.get("amount") is not None else None,
+                adjusted=bool(data.get("adjusted", False)),
             )
             for b in _items_of(data, "bars")
         ]
         bars.sort(key=lambda b: b.trade_date)
         return bars
+
+    async def snapshot(self, symbol: str, kind: str, request_id: str) -> dict[str, Any]:
+        paths = {
+            "quote": "quote",
+            "intraday": "intraday",
+            "flows": "fund-flow",
+            "financials": "research/financials",
+        }
+        data = await self._client.get(
+            f"/internal/market/stocks/{quote(symbol)}/{paths[kind]}",
+            **({"params": {"includeSector": "false"}} if kind == "flows" else {}),
+            headers=_headers(request_id),
+        )
+        if not isinstance(data, dict):
+            raise ValueError("invalid market snapshot")
+        return data
 
     async def stock_news(self, symbol: str, limit: int, request_id: str) -> list[NewsRecord]:
         data = await self._client.get(

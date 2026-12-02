@@ -16,15 +16,14 @@ import {
 export function useMarket() {
   const [stocks, setStocks] = useState<StockItem[]>([]);
   const [watchlist, setWatchlist] = useState<string[]>([]);
-  const [selected, setSelected] = useState<StockItem>({
-    symbol: "600519.SH",
-    name: "贵州茅台",
-    exchange: "SH",
-    pinyinAbbr: "gzmt",
-  });
+  const [selectedSymbol, setSelectedSymbol] = useState<string | null>(null);
+  const selected = stocks.find((stock) => stock.symbol === selectedSymbol) ?? null;
+  const setSelected = (stock: StockItem | null) => setSelectedSymbol(stock?.symbol ?? null);
   const [bars, setBars] = useState<Bar[]>([]);
   const [barsScope, setBarsScope] = useState("");
   const [actualAdjust, setActualAdjust] = useState<Adjust>("raw");
+  const [hasMore, setHasMore] = useState(true);
+  const [historyBoundary, setHistoryBoundary] = useState<{ historyStart?: string | null; listingDate?: string | null }>({});
   const [quotes, setQuotes] = useState<Record<string, Bar[]>>({});
   const [query, setQuery] = useState("");
   const [adjust, setAdjust] = useState<Adjust>("qfq");
@@ -40,6 +39,7 @@ export function useMarket() {
       .then((symbols) => {
         if (!stale) {
           setWatchlist(symbols);
+          setSelectedSymbol((current) => current ?? symbols[0] ?? null);
           setStocks((old) => [
             ...old,
             ...symbols
@@ -70,13 +70,15 @@ export function useMarket() {
       setSearching(true);
       searchStocks(query.trim())
         .then((items) => {
-          if (!stale)
+          if (!stale) {
+            setSelectedSymbol((current) => current ?? items[0]?.symbol ?? null);
             setStocks((old) => [
               ...items,
               ...old.filter(
                 (s) => !items.some((item) => s.symbol === item.symbol),
               ),
             ]);
+          }
         })
         .catch((e) => {
           if (!stale) setError(errorMessage(e));
@@ -124,17 +126,26 @@ export function useMarket() {
   const refresh = useCallback(
     async (sync = false) => {
       const id = ++requestRef.current;
+      if (!selectedSymbol) {
+        setBars([]);
+        setBarsScope("");
+        setLoading(false);
+        return;
+      }
       setLoading(true);
       setError("");
       try {
-        if (sync) await syncStock(selected.symbol);
-        const result = await getBarResult(selected.symbol, "day", adjust);
+        if (sync) await syncStock(selectedSymbol);
+        const result = await getBarResult(selectedSymbol, "day", adjust);
         if (id !== requestRef.current) return;
         const values = result.bars;
         setBars(values);
         setActualAdjust(adjust === "qfq" && result.adjusted ? "qfq" : "raw");
-        setBarsScope(`${selected.symbol}:${adjust}`);
-        setQuotes((old) => ({ ...old, [selected.symbol]: values }));
+        setHasMore(result.hasMore ?? false);
+        setHistoryBoundary({historyStart: result.historyStart, listingDate: result.listingDate});
+        if (result.cacheWarning) setError(result.cacheWarning);
+        setBarsScope(`${selectedSymbol}:${adjust}`);
+        setQuotes((old) => ({ ...old, [selectedSymbol]: values }));
       } catch (e) {
         if (id === requestRef.current) {
           setError(errorMessage(e));
@@ -144,12 +155,14 @@ export function useMarket() {
         if (id === requestRef.current) setLoading(false);
       }
     },
-    [selected.symbol, adjust],
+    [selectedSymbol, adjust],
   );
   useEffect(() => {
+    const activeRequest = requestRef;
     const timer = setTimeout(() => void refresh(), 0);
     return () => {
       clearTimeout(timer);
+      activeRequest.current++;
     };
   }, [refresh]);
   async function toggleWatch(symbol: string) {
@@ -157,11 +170,12 @@ export function useMarket() {
     watchBusyRef.current = true;
     setBusySymbol(symbol);
     try {
-      setWatchlist(
-        await (watchlist.includes(symbol)
+      const next = await (watchlist.includes(symbol)
           ? removeFromWatchlist(symbol)
-          : addToWatchlist(symbol)),
-      );
+          : addToWatchlist(symbol));
+      setWatchlist(next);
+      if (!selectedSymbol || (selectedSymbol === symbol && !next.includes(symbol)))
+        setSelectedSymbol(next[0] ?? null);
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -169,6 +183,13 @@ export function useMarket() {
       setBusySymbol("");
     }
   }
+  const loadMore = useCallback(async (before: string) => {
+    if (!selectedSymbol) return { bars: [], hasMore: false };
+    const result = await getBarResult(selectedSymbol, "day", actualAdjust, 500, before);
+    if (actualAdjust === "qfq" && !result.adjusted && result.bars.length)
+      throw new Error("更早历史缺少复权因子，请切换不复权后继续查看");
+    return result;
+  }, [selectedSymbol, actualAdjust]);
   return {
     stocks,
     watchlist,
@@ -177,6 +198,9 @@ export function useMarket() {
     bars,
     barsScope,
     actualAdjust,
+    hasMore,
+    historyBoundary,
+    loadMore,
     quotes,
     query,
     setQuery,

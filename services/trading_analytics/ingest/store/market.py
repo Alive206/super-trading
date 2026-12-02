@@ -41,6 +41,7 @@ LEFT JOIN LATERAL (
   LIMIT 1
 ) a ON true
 WHERE k.symbol = %(symbol)s AND k.period = %(period)s
+  AND (%(before)s::date IS NULL OR k.trade_date < %(before)s::date)
 ORDER BY k.trade_date DESC
 LIMIT %(limit)s
 """
@@ -209,11 +210,12 @@ async def search_stocks(pool: Pool, q: str, limit: int) -> list[SearchHit]:
 
 
 async def bars_for(
-    pool: Pool, symbol: str, period: Period, limit: int
+    pool: Pool, symbol: str, period: Period, limit: int, before: date | None = None
 ) -> tuple[Decimal | None, list[BarView]]:
     async with pool.connection() as conn:
         async with conn.cursor(row_factory=class_row(BarView)) as cur:
-            await cur.execute(BARS_SQL, {"symbol": symbol, "period": period, "limit": limit})
+            await cur.execute(BARS_SQL, {"symbol": symbol, "period": period,
+                                       "limit": limit, "before": before})
             rows = await cur.fetchall()
         async with conn.cursor() as cur:
             await cur.execute(LATEST_FACTOR_SQL, (symbol,))
@@ -221,6 +223,28 @@ async def bars_for(
     latest = latest_row[0] if latest_row else None
     rows.reverse()
     return latest, rows
+
+
+async def cache_ranges(pool: Pool, symbol: str, period: Period) -> list[tuple[date, date, date]]:
+    async with pool.connection() as conn, conn.cursor() as cur:
+        await cur.execute(
+            "SELECT range_start, range_end, history_start FROM trade_market_bar_cache "
+            "WHERE symbol = %s AND period = %s ORDER BY range_start", (symbol, period)
+        )
+        return await cur.fetchall()
+
+
+async def record_cache_range(
+    conn: AsyncConnection[Any], symbol: str, period: Period, start: date, end: date,
+    history_start: date,
+) -> None:
+    await conn.execute(
+        "INSERT INTO trade_market_bar_cache "
+        "(symbol, period, range_start, range_end, history_start) "
+        "VALUES (%s, %s, %s, %s, %s) ON CONFLICT (symbol, period, range_start, range_end) "
+        "DO UPDATE SET history_start = EXCLUDED.history_start, fetched_at = now()",
+        (symbol, period, start, end, history_start),
+    )
 
 
 async def insert_sync_log(

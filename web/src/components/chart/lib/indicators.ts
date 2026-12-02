@@ -43,6 +43,38 @@ const lines = (names: string[]): IndicatorFigure<Record<string, number>>[] =>
 export function registerStockIndicators() {
   if (registered) return;
   registered = true;
+  registerIndicator({
+    name: "ST_TIME_AXIS",
+    precision: 0,
+    figures: [],
+    calc: () => [],
+    createTooltipDataSource: () => ({
+      name: "", calcParamsText: "", features: [], legends: [],
+    }),
+    draw: ({ ctx, chart, bounding, xAxis }) => {
+      const { tickText, axisLine } = chart.getStyles().xAxis;
+      const top = bounding.height - 24;
+      ctx.save();
+      ctx.fillStyle = "#141414";
+      ctx.fillRect(0, top, bounding.width, 24);
+      ctx.strokeStyle = axisLine.color;
+      ctx.beginPath();
+      ctx.moveTo(0, top + 0.5);
+      ctx.lineTo(bounding.width, top + 0.5);
+      ctx.stroke();
+      ctx.font = `${tickText.weight} ${tickText.size}px ${tickText.family}`;
+      ctx.fillStyle = tickText.color;
+      ctx.textBaseline = "middle";
+      // Reuse the shared axis ticks so dates stay aligned through zoom and scroll.
+      for (const tick of xAxis.getTicks()) {
+        const width = ctx.measureText(tick.text).width;
+        const left = Math.max(2, Math.min(tick.coord - width / 2, bounding.width - width - 2));
+        ctx.fillText(tick.text, left, top + 12);
+      }
+      ctx.restore();
+      return true;
+    },
+  });
   for (const name of ["MA", "EMA", "BOLL"] as const) {
     registerIndicator<Record<string, number>>({
       name: `ST_${name}`,
@@ -200,6 +232,8 @@ export const stockStyles: DeepPartial<Styles> = {
     lastValueMark: { show: false },
   },
   xAxis: {
+    show: true,
+    size: 24,
     axisLine: { color: "#2d2d2d" },
     tickLine: { show: false },
     tickText: { color: "#929292", size: 10 },

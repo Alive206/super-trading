@@ -5,7 +5,7 @@ import logging
 from collections.abc import Callable
 from typing import Any, TypeVar
 
-from ingest.datasource.errors import SourceDisabledError, SourceError
+from ingest.datasource.errors import SourceDisabledError, SourceError, SourceRateLimitedError
 
 log = logging.getLogger(__name__)
 
@@ -31,7 +31,7 @@ async def call_with_retry(
     while True:
         try:
             return await asyncio.wait_for(asyncio.to_thread(fn, *args), timeout=timeout)
-        except SourceDisabledError:
+        except (SourceDisabledError, SourceRateLimitedError):
             raise
         except (SourceError, TimeoutError) as exc:
             if attempt >= retries:

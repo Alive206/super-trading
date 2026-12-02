@@ -4,3 +4,7 @@ class SourceError(Exception):
 
 class SourceDisabledError(SourceError):
     """The source is not configured, for example Tushare without a token."""
+
+
+class SourceRateLimitedError(SourceError):
+    """The provider explicitly blocked requests; immediate retries prolong the block."""

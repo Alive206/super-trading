@@ -6,14 +6,17 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
+import httpx
 from fastapi import APIRouter, FastAPI, Request
 
+from ingest.routers import insights, stocks, workspace
 from ingest.routers import news as news_router
-from ingest.routers import stocks
 from ingest.routers.deps import get_jobs
 from ingest.scheduler.clock import run_schedule
 from ingest.scheduler.jobs import Jobs
+from ingest.services.realtime import RealtimePublisher
 from shared.db import create_pool
+from shared.discovery import EtcdDiscovery
 from shared.http import AppError, install_handlers, ok
 from shared.internal_auth import install_internal_auth
 from shared.registry import EtcdRegistrar
@@ -64,14 +67,26 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     )
     app.state.pool = pool
     app.state.jobs = jobs
-    registrar.start()
+    await asyncio.to_thread(registrar.start)
+    discovery = EtcdDiscovery(settings.etcd_endpoints, "account_center")
+    await asyncio.to_thread(discovery.start)
+    client = httpx.AsyncClient(
+        timeout=5, headers={"X-Internal-Secret": settings.internal_secret}, trust_env=False
+    )
+    publisher = asyncio.create_task(
+        RealtimePublisher(pool, discovery, client).run(), name="ingest-realtime"
+    )
     scheduler = asyncio.create_task(run_schedule(jobs), name="ingest-scheduler")
     try:
         yield
     finally:
         scheduler.cancel()
+        publisher.cancel()
+        await asyncio.gather(scheduler, publisher, return_exceptions=True)
+        await client.aclose()
+        await asyncio.to_thread(discovery.stop)
         await jobs.stop()
-        registrar.stop()
+        await asyncio.to_thread(registrar.stop)
         await pool.close()
 
 
@@ -81,6 +96,8 @@ def create_app() -> FastAPI:
     install_internal_auth(app, settings.internal_secret)
     app.include_router(health)
     app.include_router(stocks.router)
+    app.include_router(insights.router)
+    app.include_router(workspace.router)
     app.include_router(news_router.router)
     app.include_router(jobs_router)
     return app

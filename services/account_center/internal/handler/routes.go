@@ -8,6 +8,7 @@ import (
 
 	account "super-trading/services/account_center/internal/handler/account"
 	llmconfig "super-trading/services/account_center/internal/handler/llmconfig"
+	realtime "super-trading/services/account_center/internal/handler/realtime"
 	watchlist "super-trading/services/account_center/internal/handler/watchlist"
 	"super-trading/services/account_center/internal/svc"
 
@@ -60,6 +61,32 @@ func RegisterHandlers(server *rest.Server, serverCtx *svc.ServiceContext) {
 	server.AddRoutes(
 		[]rest.Route{
 			{
+				Method:  http.MethodPost,
+				Path:    "/snapshots",
+				Handler: realtime.RealtimePushHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodGet,
+				Path:    "/subscriptions",
+				Handler: realtime.RealtimeSubscriptionsHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodPost,
+				Path:    "/ticket",
+				Handler: realtime.RealtimeTicketHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodGet,
+				Path:    "/ws",
+				Handler: realtime.RealtimeConnectHandler(serverCtx),
+			},
+		},
+		rest.WithPrefix("/internal/account/realtime"),
+	)
+
+	server.AddRoutes(
+		[]rest.Route{
+			{
 				Method:  http.MethodGet,
 				Path:    "/watchlist",
 				Handler: watchlist.ListWatchlistHandler(serverCtx),
@@ -73,6 +100,16 @@ func RegisterHandlers(server *rest.Server, serverCtx *svc.ServiceContext) {
 				Method:  http.MethodDelete,
 				Path:    "/watchlist/:symbol",
 				Handler: watchlist.RemoveWatchlistHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodPatch,
+				Path:    "/watchlist/:symbol",
+				Handler: watchlist.UpdateWatchlistHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodPut,
+				Path:    "/watchlist/order",
+				Handler: watchlist.ReorderWatchlistHandler(serverCtx),
 			},
 		},
 		rest.WithPrefix("/internal/account"),

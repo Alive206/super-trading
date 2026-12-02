@@ -44,6 +44,8 @@ export function validRecord(value: unknown): value is DrawingRecord {
     validStyle(r.style) &&
     typeof r.lock === "boolean" &&
     typeof r.visible === "boolean" &&
+    (r.agentChartId === undefined ||
+      (typeof r.agentChartId === "string" && /^chart-[A-Za-z0-9-]+$/.test(r.agentChartId))) &&
     (r.text === undefined ||
       (typeof r.text === "string" && r.text.length <= 200))
   );

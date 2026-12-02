@@ -5,7 +5,13 @@ type (
 		UserId int64 `header:"X-User-Id"`
 	}
 	WatchlistResp {
-		Symbols []string `json:"symbols"`
+		Symbols []string        `json:"symbols"`
+		Items   []WatchlistItem `json:"items"`
+	}
+	WatchlistItem {
+		Symbol   string `json:"symbol"`
+		Reason   string `json:"reason"`
+		Position int64  `json:"position"`
 	}
 	AddWatchReq {
 		UserId int64  `header:"X-User-Id"`
@@ -14,6 +20,15 @@ type (
 	RemoveWatchReq {
 		UserId int64  `header:"X-User-Id"`
 		Symbol string `path:"symbol"`
+	}
+	UpdateWatchReq {
+		UserId int64  `header:"X-User-Id"`
+		Symbol string `path:"symbol"`
+		Reason string `json:"reason"`
+	}
+	ReorderWatchReq {
+		UserId  int64    `header:"X-User-Id"`
+		Symbols []string `json:"symbols"`
 	}
 )
 
@@ -30,5 +45,11 @@ service account_center-api {
 
 	@handler removeWatchlist
 	delete /watchlist/:symbol (RemoveWatchReq) returns (WatchlistResp)
+
+	@handler updateWatchlist
+	patch /watchlist/:symbol (UpdateWatchReq) returns (WatchlistResp)
+
+	@handler reorderWatchlist
+	put /watchlist/order (ReorderWatchReq) returns (WatchlistResp)
 }
 

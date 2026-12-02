@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
@@ -208,7 +208,9 @@ async def append_event(
     pool: Connectable, run_id: int, event_type: str, payload: dict[str, Any]
 ) -> int:
     """Append an event and return its seq. seq is per run, starting at 1."""
-    async with pool.connection() as conn, conn.cursor() as cur:
+    async with pool.connection() as conn, conn.transaction(), conn.cursor() as cur:
+        # Runner and browser acknowledgements can append concurrently.
+        await cur.execute("SELECT id FROM trade_agent_run WHERE id = %s FOR UPDATE", (run_id,))
         await cur.execute(
             """
             INSERT INTO trade_agent_run_event (run_id, seq, event_type, payload)
@@ -225,6 +227,52 @@ async def append_event(
         row = await cur.fetchone()
     assert row is not None
     return int(row[0])
+
+
+async def chart_artifacts(pool: Connectable, run_id: int) -> list[dict[str, Any]]:
+    async with pool.connection() as conn, conn.cursor() as cur:
+        await cur.execute(
+            "SELECT payload FROM trade_agent_run_event "
+            "WHERE run_id = %s AND event_type = 'chart' ORDER BY seq", (run_id,),
+        )
+        rows = await cur.fetchall()
+    return [row[0] for row in rows]
+
+
+async def trace_events(pool: Connectable, run_id: int) -> list[dict[str, Any]]:
+    async with pool.connection() as conn, conn.cursor() as cur:
+        await cur.execute(
+            "SELECT seq, payload FROM trade_agent_run_event "
+            "WHERE run_id = %s AND event_type = 'trace' ORDER BY seq", (run_id,),
+        )
+        rows = await cur.fetchall()
+    return [{**payload, "seq": seq} for seq, payload in rows]
+
+
+async def acknowledge_chart(
+    pool: Connectable, run_id: int, chart_id: str, status: str,
+) -> bool:
+    async with pool.connection() as conn, conn.transaction(), conn.cursor() as cur:
+        await cur.execute("SELECT id FROM trade_agent_run WHERE id = %s FOR UPDATE", (run_id,))
+        await cur.execute(
+            "SELECT 1 FROM trade_agent_run_event WHERE run_id = %s AND event_type = 'chart' "
+            "AND payload->>'id' = %s", (run_id, chart_id),
+        )
+        if await cur.fetchone() is None:
+            return False
+        await cur.execute(
+            "SELECT 1 FROM trade_agent_run_event WHERE run_id = %s "
+            "AND event_type = 'chart_result' AND payload->>'chartId' = %s", (run_id, chart_id),
+        )
+        if await cur.fetchone() is not None:
+            return True
+        await cur.execute(
+            "INSERT INTO trade_agent_run_event (run_id, seq, event_type, payload) "
+            "VALUES (%s, (SELECT COALESCE(max(seq), 0)+1 FROM trade_agent_run_event "
+            "WHERE run_id = %s), 'chart_result', %s)",
+            (run_id, run_id, Jsonb({"chartId": chart_id, "status": status})),
+        )
+        return True
 
 
 async def events_after(pool: Connectable, run_id: int, after_seq: int) -> list[RunEvent]:
@@ -280,6 +328,7 @@ class MessageRecord:
     content: str
     run_id: int | None
     created_at: datetime
+    symbols: list[str] = field(default_factory=list)
 
 
 def _to_conversation(row: dict[str, Any]) -> ConversationRecord:
@@ -300,6 +349,7 @@ def _to_message(row: dict[str, Any]) -> MessageRecord:
         content=row["content"],
         run_id=row["run_id"],
         created_at=row["created_at"],
+        symbols=list(row.get("history_symbols") or []),
     )
 
 
@@ -342,6 +392,22 @@ async def list_messages(pool: Connectable, conversation_id: int, limit: int) -> 
         )
         rows = await cur.fetchall()
     return [_to_message(r) for r in rows]
+
+
+async def history_before_run(pool: Connectable, run: RunRecord) -> list[MessageRecord]:
+    """Only this owner's completed turns before the current run; latest bounded window."""
+    async with pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute(
+            "SELECT m.*, COALESCE(r.result->'symbols', to_jsonb(r.symbols)) AS history_symbols "
+            "FROM trade_agent_message m "
+            "JOIN trade_agent_conversation c ON c.id = m.conversation_id "
+            "JOIN trade_agent_run r ON r.id = m.run_id "
+            "WHERE c.id = %s AND c.user_id = %s AND r.id < %s "
+            "AND r.status = 'succeeded' ORDER BY m.id DESC LIMIT 24",
+            (run.conversation_id, run.user_id, run.id),
+        )
+        rows = await cur.fetchall()
+    return [_to_message(r) for r in reversed(rows)]
 
 
 async def create_run_with_message(

@@ -26,9 +26,20 @@ func NewRemoveWatchlistLogic(ctx context.Context, svcCtx *svc.ServiceContext) *R
 
 func (l *RemoveWatchlistLogic) RemoveWatchlist(req *types.RemoveWatchReq) (*types.WatchlistResp, error) {
 	symbol := strings.ToUpper(strings.TrimSpace(req.Symbol))
-	_, err := l.svcCtx.DB.Exec(l.ctx,
+	tx, err := l.svcCtx.DB.Begin(l.ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(l.ctx)
+	if _, err = tx.Exec(l.ctx, `SELECT id FROM account_user WHERE id=$1 FOR UPDATE`, req.UserId); err != nil {
+		return nil, err
+	}
+	_, err = tx.Exec(l.ctx,
 		`DELETE FROM account_watchlist WHERE user_id = $1 AND symbol = $2`, req.UserId, symbol)
 	if err != nil {
+		return nil, err
+	}
+	if err = tx.Commit(l.ctx); err != nil {
 		return nil, err
 	}
 	return NewListWatchlistLogic(l.ctx, l.svcCtx).ListWatchlist(&types.WatchlistReq{UserId: req.UserId})
