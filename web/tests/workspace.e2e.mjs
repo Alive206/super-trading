@@ -20,13 +20,28 @@ let historyRequests = 0
 let verifiedListing = false
 let showAnalysis = false
 let emptyAsks = false
-const analysis = '**结论：方向判断：neutral（中性）。**\n\n成交量为 46019400 [E1]，新闻 [E2]。缺失引用 [E99]。\n\n`[E3]`'
+const analysis = '**结论：方向判断：neutral（中性）。**\n\n成交量为 46019400 [E1]，新闻 [E2]。缺失引用 [E99]。\n\n`[E3]`' + `
+
+## 未来1—5个交易日趋势预测总结
+
+- 1—2个交易日：中性，量价证据尚未确认突破。[E1]
+- 3—5个交易日：中性，需等待同口径行情确认趋势。[E1]
+- 成立条件：区间支撑保持有效，成交量未出现明显收缩。
+- 失效条件：放量跌破支撑或持续突破区间上沿时重新评估。
+- 相关证据：本轮日线收盘和成交量。[E1]
+
+仅供研究参考，不构成投资建议。`
 const requests = []
+const marketSockets = []
+await context.routeWebSocket('**/v1/account/realtime/ws?*', socket => {
+  socket.onMessage(message => marketSockets.push({socket,symbols:JSON.parse(String(message)).symbols}))
+})
 await context.route('**/v1/**', async route => {
   const request = route.request(), url = new URL(request.url()), path = url.pathname
   requests.push(path)
   let data = {}
   if (path === '/v1/account/watchlist') data = { symbols: empty ? [] : symbols }
+  else if (path.endsWith('/realtime/ticket')) data = { ticket:'one-use-fixture',expiresAt:Date.now()+30_000 }
   else if (path.endsWith('/search')) data = { items: stocks.filter(stock => stock.symbol.startsWith(url.searchParams.get('q'))) }
   else if (path.endsWith('/bars')) {
     if (pagination) {
@@ -47,7 +62,7 @@ await context.route('**/v1/**', async route => {
       data = { runId: 1 }
     } else data = { items: showAnalysis ? [{id:7,role:'assistant',content:analysis,runId:1}] : [], activeRunId: null }
   } else if (path.endsWith('/events')) { await route.fulfill({ status: 200, contentType: 'text/event-stream', body: 'id: 1\nevent: done\ndata: {}\n\n' }); return }
-  else if (path.endsWith('/runs/1')) data = { runId: 1, status: 'succeeded', result: { evidence: [{id:'E1',kind:'price',text:'收盘 5.31 元，成交量 46019400 股',source:'日线行情',published:'2026-12-01',numbers:{}},{id:'E2',kind:'news',text:'新闻原文摘要',source:'证券时报',url:'https://example.com/news',published:'2026-12-01',numbers:{}}],notes:[] } }
+  else if (path.endsWith('/runs/1')) data = { runId: 1, status: 'succeeded', confidence:'medium', result: { evidence: [{id:'E1',kind:'price',text:'收盘 5.31 元，成交量 46019400 股',source:'日线行情',published:'2026-12-01',numbers:{}},{id:'E2',kind:'news',text:'新闻原文摘要',source:'证券时报',url:'https://example.com/news',published:'2026-12-01',numbers:{}}],notes:['资金流数据未取得'] } }
   await route.fulfill({ status: 200, json: {code: 0, msg: 'ok', data} })
 })
 const page = await context.newPage()
@@ -76,6 +91,8 @@ try {
   await book.waitFor()
   await page.getByText('5 个交易日', { exact: false }).waitFor()
   const editor = page.getByRole('textbox', {name: '输入消息'})
+  const alwaysVisibleAi = page.getByRole('button',{name:'AI分析 长白山',exact:true})
+  assert.equal(await alwaysVisibleAi.evaluate(el=>getComputedStyle(el).opacity),'1','watchlist analysis icon stays visible')
   const emptyEditorHeight = await editor.evaluate(el=>el.getBoundingClientRect().height)
   await editor.fill('输入一个问题')
   assert.equal(await editor.evaluate(el=>el.getBoundingClientRect().height),emptyEditorHeight,'first text must not increase editor height')
@@ -115,6 +132,19 @@ try {
   await page.getByText('方向判断：中性。', {exact:false}).waitFor()
   assert(!await page.locator('.model-message').innerText().then(text => text.includes('neutral')))
   await page.getByText('4,601.94 万股', {exact:false}).waitFor()
+  const forecastHeading = page.getByRole('heading', {name:'未来1—5个交易日趋势预测总结',exact:true})
+  await forecastHeading.waitFor()
+  assert.equal(await page.locator('.model-message h2').last().innerText(),'未来1—5个交易日趋势预测总结')
+  const gaps=page.locator('.model-message details').filter({hasText:'数据缺口（1）'})
+  await gaps.waitFor()
+  assert.equal(await gaps.getAttribute('open'),null,'data gaps start collapsed')
+  assert.equal(await gaps.evaluate(el=>!!(el.compareDocumentPosition(el.parentElement.querySelector('h2'))&Node.DOCUMENT_POSITION_FOLLOWING)),true,'data gaps precede the final forecast')
+  await gaps.locator('summary').click()
+  await gaps.getByText('资金流数据未取得',{exact:true}).waitFor()
+  await gaps.locator('summary').click()
+  await page.getByText('证据覆盖：中',{exact:true}).waitFor()
+  await forecastHeading.scrollIntoViewIfNeeded()
+  await page.screenshot({path:'test-results/forecast-summary.png',fullPage:true})
   const overflow = await editor.evaluate(el => ({client:el.clientWidth,scroll:el.scrollWidth}))
   assert.equal(overflow.client,overflow.scroll,'empty Slate placeholder must fit editor')
   await editor.fill('LongUnbrokenMessage'.repeat(90))
@@ -125,7 +155,7 @@ try {
   await editor.evaluate(el => {el.scrollTop=30})
   assert((await editor.evaluate(el=>el.scrollTop))>0)
   await editor.fill('')
-  const referenceLayout = await page.getByRole('button',{name:'查看来源 1',exact:true}).evaluate(el=>{
+  const referenceLayout = await page.getByRole('button',{name:'查看来源 1',exact:true}).first().evaluate(el=>{
     const p=el.closest('p').getBoundingClientRect(), b=el.getBoundingClientRect(), css=getComputedStyle(el)
     return {top:b.top,bottom:b.bottom,pTop:p.top,pBottom:p.bottom,color:css.color,alignment:getComputedStyle(el.parentElement).verticalAlign}
   })
@@ -133,7 +163,7 @@ try {
   assert.equal(referenceLayout.alignment,'baseline')
   assert.equal(referenceLayout.color,'rgb(174, 208, 236)')
   assert.equal(await page.locator('.chat-thread').evaluate(el=>getComputedStyle(el).scrollbarWidth),'none')
-  await page.getByRole('button', {name:'查看来源 1',exact:true}).click()
+  await page.getByRole('button', {name:'查看来源 1',exact:true}).last().click()
   await page.getByText('日线行情', {exact:true}).waitFor()
   await page.keyboard.press('Escape')
   await page.getByRole('button', {name:'查看来源 2',exact:true}).click()
@@ -210,6 +240,45 @@ try {
     await page.waitForTimeout(100)
   }
   await page.getByText('已到上市首日 · 2025-01-01',{exact:true}).waitFor()
+  const watched = page.getByRole('complementary',{name:'股票列表'})
+  const listSocket=marketSockets.findLast(connection=>connection.symbols.length===symbols.length)
+  assert(listSocket,'watchlist has a subscription for all its symbols')
+  const liveQuote={symbol:symbols[0],price:5.02,previousClose:5.03,change:-.01,changePct:-.20,fetchedAt:Date.now()+100,source:'browser-fixture',bids:[],asks:[]}
+  for(const connection of marketSockets.filter(connection=>connection.symbols.includes(symbols[0]))) {
+    try { connection.socket.send(JSON.stringify({type:'snapshot',symbol:symbols[0],quote:liveQuote,updatedAt:Date.now()})) } catch { /* Previously unmounted chart socket. */ }
+  }
+  const firstRow=watched.locator('.stock-row').filter({hasText:'长白山'})
+  await firstRow.getByText('-0.20%',{exact:true}).waitFor()
+  assert.equal(await firstRow.locator('.stock-price').innerText(),'5.02')
+  assert(await firstRow.locator('.stock-change').evaluate(el=>el.classList.contains('down')))
+  listSocket.socket.send(JSON.stringify({type:'snapshot',symbol:symbols[1],quote:{...liveQuote,symbol:symbols[1],price:11,changePct:10,fetchedAt:Date.now()+200},updatedAt:Date.now()}))
+  const secondRow=watched.locator('.stock-row').filter({hasText:'大有能源'})
+  await secondRow.getByText('+10.00%',{exact:true}).waitFor()
+  assert.equal(await secondRow.locator('.stock-price').innerText(),'11.00','unselected stock also receives realtime quotes')
+  await page.getByRole('button',{name:'日K',exact:true}).click()
+  assert.equal(await firstRow.locator('.stock-price').innerText(),'5.02','historical bars cannot overwrite realtime prices')
+  await page.screenshot({path:'test-results/watchlist-realtime.png',fullPage:true})
+  await editor.fill('保留我的问题')
+  await page.getByRole('button',{name:'隐藏AI会话',exact:true}).click()
+  await page.getByRole('button',{name:'AI分析 冰山冷热',exact:true}).click()
+  await page.getByRole('button',{name:'移除引用 冰山冷热',exact:true}).waitFor()
+  await page.getByText('会话：新会话',{exact:true}).waitFor()
+  assert.doesNotMatch(await editor.innerText(),/保留我的问题/,'AI analysis starts a clean conversation')
+  await page.getByRole('button',{name:'AI分析 冰山冷热',exact:true}).click()
+  assert.equal(await page.locator('.stock-token').count(),1,'repeated AI clicks do not duplicate references')
+  await editor.press('End')
+  await editor.pressSequentially('分析后续走势')
+  const stockAnalysisRequest=page.waitForRequest(request=>request.method()==='POST'&&request.url().endsWith('/messages'))
+  await page.getByRole('button',{name:'发送消息',exact:true}).click()
+  assert.deepEqual((await stockAnalysisRequest).postDataJSON().symbols,['000530.SZ'],'new conversation includes selected stock')
+  await page.getByText('已完成',{exact:true}).waitFor()
+  await page.screenshot({path:'test-results/watchlist-ai-reference.png',fullPage:true})
+  await page.locator('.stock-pick').filter({hasText:'大有能源'}).click()
+  rejectSend=false
+  await editor.fill('继续分析')
+  const followupRequest=page.waitForRequest(request=>request.method()==='POST'&&request.url().endsWith('/messages'))
+  await page.getByRole('button',{name:'发送消息',exact:true}).click()
+  assert.deepEqual((await followupRequest).postDataJSON().symbols,[],'conversation follow-up must not silently switch to the selected chart stock')
   await page.screenshot({path:'test-results/history-pagination-metrics.png',fullPage:true})
   assert.deepEqual(errors, [])
   console.log('PASS: workspace, stock editor, persisted source citations, missing source fallback, Chinese directions, quantities, all intraday indicators, red/green percentage axis; no browser errors')

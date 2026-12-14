@@ -19,7 +19,7 @@ from agent.store import runs
 from agent.tools.indicators import Bar
 from shared.db import Pool, create_pool
 from tests.react_fakes import standard_model
-from tests.test_graph_behaviour import GOOD_ANSWER, FakeIngest, _bars, _news
+from tests.test_graph_behaviour import GOOD_ANSWER, TODAY, FakeIngest, _bars, _news
 
 DSN = os.environ.get("ST_TEST_DSN", "")
 pytestmark = pytest.mark.skipif(not DSN, reason="ST_TEST_DSN is not set")
@@ -85,6 +85,7 @@ def _deps(pool: Pool, user: FakeUser, ingest: Any) -> runner.RunDeps:
 async def test_successful_run_ends_succeeded_with_answer_and_events(
     pool: Pool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr("agent.graph.rules.today_shanghai", lambda: TODAY)
     fake_llm = standard_model(responses=[GOOD_ANSWER])
     monkeypatch.setattr(runner, "build_chat_model", lambda cfg, model: fake_llm)
     ingest = FakeIngest(bars_result=_bars(118.0), news_result=_news(3), hot_result=[])

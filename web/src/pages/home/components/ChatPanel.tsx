@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import {
   History,
   MoreVertical,
@@ -15,20 +15,24 @@ import { AppDialog } from "@/components/common/AppDialog";
 import { AppMenu } from "@/components/common/AppMenu";
 import { IconButton } from "@/components/common/IconButton";
 import { Button } from "@/components/ui/button";
-import type { Conversation, StockItem } from "@/api";
+import { getModelConfig, type Conversation, type ModelCatalogEntry, type StockItem } from "@/api";
 import { MessageEditor } from "./MessageEditor";
 import { AnalysisMessage } from "./AnalysisMessage";
 import { AnalysisChart } from "@/components/chart/AnalysisChart";
 import { ToolChain } from "./ToolChain";
 import { cn } from "@/lib/utils";
 
-export function ChatPanel({
-  stock,
-  onHide,
-}: {
+export interface ChatPanelHandle {
+  analyze: (stock: StockItem) => void;
+}
+
+export const ChatPanel = forwardRef<ChatPanelHandle, {
   stock: StockItem | null;
   onHide: () => void;
-}) {
+}>(function ChatPanel({
+  stock,
+  onHide,
+}, ref) {
   const chat = useAnalysis({ symbol: stock?.symbol ?? null });
   const threadRef = useRef<HTMLDivElement>(null);
   const hadMessages = useRef(false);
@@ -41,12 +45,34 @@ export function ChatPanel({
   const [historyQuery, setHistoryQuery] = useState("");
   const [deleting, setDeleting] = useState<Conversation | null>(null);
   const [editorKey, setEditorKey] = useState(0);
-  const current = chat.conversations.find((c) => c.id === chat.activeId);
-  function startNewConversation() {
-    if (chat.running || chat.sending) return;
-    chat.startNew();
+  const [editorReference, setEditorReference] = useState<StockItem | null>(null);
+  const [modelChoices, setModelChoices] = useState<ModelCatalogEntry[]>([]);
+  const [selectedModel, setSelectedModel] = useState("");
+  useEffect(() => {
+    let cancelled = false;
+    getModelConfig().then((config) => {
+      if (cancelled) return;
+      const choices = config.models.length ? config.models : [...new Set(
+        [config.modelMain, config.modelFast].filter((model): model is string => !!model),
+      )].map((model) => ({ name: model, model }));
+      setModelChoices(choices);
+      setSelectedModel((currentModel) => currentModel || choices[0]?.model || "");
+    }).catch(() => undefined);
+    return () => { cancelled = true; };
+  }, []);
+  const startChat = chat.startNew;
+  const startNewConversation = useCallback((force = false) => {
+    if (!startChat(force)) return false;
+    setEditorReference(null);
     setEditorKey((key) => key + 1);
-  }
+    return true;
+  }, [startChat]);
+  const analyze = useCallback((selected: StockItem) => {
+    if (!startNewConversation(true)) return;
+    setEditorReference(selected);
+  }, [startNewConversation]);
+  useImperativeHandle(ref, () => ({ analyze }), [analyze]);
+  const current = chat.conversations.find((c) => c.id === chat.activeId);
   return (
     <aside
       className="chat-panel flex min-h-0 shrink-0 flex-col border-l border-border"
@@ -61,7 +87,7 @@ export function ChatPanel({
         </span>
         <IconButton
           label="新建会话"
-          onClick={startNewConversation}
+          onClick={() => startNewConversation()}
           disabled={chat.running || chat.sending}
         >
           <MessageSquarePlus />
@@ -145,17 +171,6 @@ export function ChatPanel({
             {chat.lastRun.error}
           </p>
         )}
-        {chat.lastRun?.confidence && (
-          <small className="text-muted-foreground">
-            置信度：
-            {{ high: "高", medium: "中", low: "低" }[chat.lastRun.confidence]}
-          </small>
-        )}
-        {chat.lastRun?.result?.notes.map((note) => (
-          <p className="text-muted-foreground" key={note}>
-            {note}
-          </p>
-        ))}
       </div>
       {chat.error && (
         <p className="chat-error error" role="alert">
@@ -163,7 +178,12 @@ export function ChatPanel({
         </p>
       )}
       <MessageEditor key={editorKey} stock={stock} disabled={chat.running || chat.sending}
-        onSend={(text, symbols) => chat.submit(text, symbols)} />
+        reference={editorReference}
+        model={selectedModel}
+        modelOptions={modelChoices.map((choice) => ({ value: choice.model, label: choice.name }))}
+        onModelChange={setSelectedModel}
+        onReferenceApplied={() => setEditorReference(null)}
+        onSend={(text, symbols, model) => chat.submit(text, symbols, model)} />
       <AppDialog
         open={history}
         onOpenChange={setHistory}
@@ -341,4 +361,4 @@ export function ChatPanel({
       </AppDialog>
     </aside>
   );
-}
+});

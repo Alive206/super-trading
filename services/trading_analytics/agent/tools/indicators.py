@@ -7,22 +7,9 @@ Every function returns None when there are not enough bars. Callers (and the cri
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
 from datetime import date
 
-
-@dataclass(frozen=True)
-class Bar:
-    """One daily bar in yuan and shares. Sorted ascending by trade_date by the caller."""
-
-    trade_date: date
-    open: float
-    high: float
-    low: float
-    close: float
-    volume: float
-    amount: float | None = None
-    adjusted: bool = False
+from shared.market_types import Bar as Bar
 
 
 def moving_average(bars: Sequence[Bar], window: int) -> float | None:

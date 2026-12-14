@@ -11,6 +11,7 @@ import pytest
 from ingest.datasource import public_live as source
 from ingest.datasource.errors import SourceError
 from ingest.services import live
+from shared.timeouts import MARKET_SOURCE_SECONDS
 
 
 @pytest.fixture(autouse=True)
@@ -52,7 +53,7 @@ def test_tencent_minutes_convert_cumulative_totals_and_reset_each_day() -> None:
     assert rows[-1]["average"] == pytest.approx(32000 / 3000)
     assert rows[0]["time"] < rows[1]["time"] < rows[2]["time"]
     assert get.call_args.kwargs["params"] == {"code": "sz000530"}
-    assert get.call_args.kwargs["timeout"] == 2
+    assert get.call_args.kwargs["timeout"] == MARKET_SOURCE_SECONDS
 
 
 @pytest.mark.parametrize(

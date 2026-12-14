@@ -6,7 +6,7 @@ import time
 from datetime import date
 from typing import Any
 
-from ingest.datasource.errors import SourceDisabledError, SourceError
+from ingest.datasource.errors import SourceDisabledError, SourceError, SourceRateLimitedError
 from ingest.datasource.models import RawBar, RawFactor, RawStock
 from ingest.domain import Period
 
@@ -17,7 +17,7 @@ _CAL_EXCHANGE = "SSE"
 class TushareSource:
     """Tushare Pro client. Raw bars: volume in lots (100 shares), amount in thousands of yuan."""
 
-    def __init__(self, token: str, min_interval: float = 0.3) -> None:
+    def __init__(self, token: str, min_interval: float = 1.25) -> None:
         self._token = token
         self._min_interval = min_interval
         self._lock = threading.Lock()
@@ -44,10 +44,13 @@ class TushareSource:
             if wait > 0:
                 time.sleep(wait)
             self._last_call = time.monotonic()
-        try:
-            frame = getattr(pro, api)(**params)
-        except Exception as exc:
-            raise SourceError(f"tushare {api} failed: {exc}") from exc
+            try:
+                frame = getattr(pro, api)(**params)
+            except Exception as exc:
+                message = str(exc)
+                if any(token in message.lower() for token in ("频率超", "超过频率", "rate limit")):
+                    raise SourceRateLimitedError(f"tushare {api} rate limited") from exc
+                raise SourceError(f"tushare {api} failed: {message}") from exc
         if frame is None:
             return []
         records: list[dict[str, Any]] = frame.to_dict("records")

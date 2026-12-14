@@ -5,6 +5,18 @@ from typing import Any
 from langchain_core.messages import AIMessage, AIMessageChunk
 
 
+def forecast_answer(body: str, ref: str = "E1", symbol: str = "600519.SH") -> str:
+    return body + (
+        f"\n\n## 未来1—5个交易日趋势预测总结\n**{symbol}**\n"
+        f"- 1—2个交易日：中性，当前量价证据未形成明确单边依据 [{ref}]。\n"
+        f"- 3—5个交易日：中性，需等待同口径量价继续验证 [{ref}]。\n"
+        f"- 成立条件：本轮观察的价格结构和成交状态保持 [{ref}]。\n"
+        f"- 失效条件：后续走势不再符合本轮证据描述 [{ref}]。\n"
+        f"- 相关证据：本轮行情及技术观察 [{ref}]。\n"
+        "仅供研究参考，不构成投资建议。"
+    )
+
+
 class ScriptedModel:
     def __init__(self, responses: list[Any], **kwargs: Any):
         self.responses = responses

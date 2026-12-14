@@ -10,8 +10,10 @@ export interface MarketSnapshot {
 }
 
 // Each reconnect obtains a new one-use ticket. The long-lived JWT stays in HTTP headers.
-export function subscribeMarket(symbol: string, onSnapshot: (data: MarketSnapshot) => void,
-  onHealth: (healthy: boolean) => void) {
+export function subscribeMarket(symbol: string | string[], onSnapshot: (data: MarketSnapshot) => void,
+  onHealth: (healthy: boolean) => void, options: { quoteOnly?: boolean } = {}) {
+  const symbols = [...new Set(typeof symbol === 'string' ? [symbol] : symbol)].slice(0, 50);
+  const ready = new Set<string>();
   let stopped = false;
   let socket: WebSocket | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -19,6 +21,7 @@ export function subscribeMarket(symbol: string, onSnapshot: (data: MarketSnapsho
   let attempt = 0;
   function reconnect() {
     clearTimeout(watchdog);
+    ready.clear();
     onHealth(false);
     if (!stopped) timer = setTimeout(() => void connect(), Math.min(30_000, 1000 * 2 ** Math.min(attempt++, 5)));
   }
@@ -37,15 +40,17 @@ export function subscribeMarket(symbol: string, onSnapshot: (data: MarketSnapsho
         watchdog = setTimeout(() => { onHealth(false); current.close(); }, 45_000);
       };
       watch();
-      current.onopen = () => current.send(JSON.stringify({ type: 'subscribe', symbols: [symbol] }));
+      current.onopen = () => current.send(JSON.stringify({ type: 'subscribe', symbols }));
       current.onmessage = (event) => {
         if (stopped) return;
         try {
           const message = JSON.parse(String(event.data));
-          if (message.type === 'snapshot' && message.symbol === symbol) {
+          if (message.type === 'snapshot' && symbols.includes(message.symbol)) {
             onSnapshot(message as MarketSnapshot);
             // Partial snapshots keep HTTP fallback active to retry missing data.
-            onHealth(Boolean(message.quote && message.intraday));
+            if (message.quote && (options.quoteOnly || message.intraday)) ready.add(message.symbol);
+            else ready.delete(message.symbol);
+            onHealth(ready.size === symbols.length);
             attempt = 0;
             watch();
           }

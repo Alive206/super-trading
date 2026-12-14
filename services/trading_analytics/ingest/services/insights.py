@@ -11,10 +11,11 @@ from ingest.datasource.errors import SourceError, SourceRateLimitedError
 from ingest.datasource.fetch import call_with_retry
 from ingest.datasource.symbols import split_symbol
 from ingest.services.live import _cached, _cooldowns
+from shared.timeouts import MARKET_SOURCE_SECONDS
 
-FLOW_ATTEMPT_SECONDS = 1.5
-FLOW_TOTAL_SECONDS = 4.3
-SECTOR_BUDGET_SECONDS = 1.0
+FLOW_ATTEMPT_SECONDS = MARKET_SOURCE_SECONDS
+FLOW_TOTAL_SECONDS = MARKET_SOURCE_SECONDS
+SECTOR_BUDGET_SECONDS = MARKET_SOURCE_SECONDS
 FLOW_COOLDOWN_SECONDS = 300
 FLOW_COOLDOWN_KEY = "research:stock-flows:eastmoney"
 

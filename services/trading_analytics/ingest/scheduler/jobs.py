@@ -98,7 +98,16 @@ async def _sync_all(
     async def one(symbol: str) -> str:
         async with gate:
             try:
-                await sync.sync_symbol(pool, symbol, job_type)
+                # Market-wide strategy coverage depends on current daily bars. Weekly/monthly
+                # history and adjustment factors are fetched on demand; providers rate-limit
+                # those endpoints much more aggressively and must not hold up daily coverage.
+                await sync.sync_symbol(
+                    pool,
+                    symbol,
+                    job_type,
+                    periods=("day",),
+                    include_factors=False,
+                )
                 return "ok"
             except sync.SymbolBusyError:
                 return "busy"

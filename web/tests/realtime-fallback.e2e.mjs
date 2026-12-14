@@ -55,6 +55,43 @@ try {
   assert(queries > initial, 'stale websocket must restore HTTP updates')
   await page.waitForFunction(() => document.querySelector('#hook-result')?.textContent === '123')
   console.log('PASS: hook receives pushed quote, suppresses polling, restores HTTP after snapshot timeout')
+  const watchPage = await browser.newPage()
+  const symbols=['600403.SH','000530.SZ']
+  const quoteQueries=[]
+  let watchSocket
+  await watchPage.route('**/v1/**', route=>{
+    const path=new URL(route.request().url()).pathname
+    if(path.endsWith('/ticket')) return route.fulfill({json:{code:0,msg:'ok',data:{ticket:'watchlist-fixture'}}})
+    const stock=path.split('/').at(-2)
+    quoteQueries.push(stock)
+    return route.fulfill({json:{code:0,msg:'ok',data:{symbol:stock,price:5.02,changePct:-.2,fetchedAt:Date.now(),source:'fixture'}}})
+  })
+  await watchPage.routeWebSocket('**/v1/account/realtime/ws?*', socket=>{
+    watchSocket=socket
+    socket.onMessage(message=>assert.deepEqual(JSON.parse(String(message)).symbols,[...symbols].sort()))
+  })
+  await watchPage.goto('http://127.0.0.1:5789/login')
+  await watchPage.clock.install()
+  await watchPage.evaluate(async()=>{
+    const {default:React}=await import('/node_modules/.vite/deps/react.js')
+    const {default:ReactDOM}=await import('/node_modules/.vite/deps/react-dom_client.js')
+    const {useWatchlistQuotes}=await import('/src/pages/home/hooks/useWatchlistQuotes.ts')
+    const host=document.createElement('output');host.id='watch-quotes';document.body.append(host)
+    function Test(){return React.createElement('span',null,JSON.stringify(useWatchlistQuotes(['600403.SH','000530.SZ'])))}
+    ReactDOM.createRoot(host).render(React.createElement(Test))
+  })
+  await watchPage.waitForFunction(()=>Object.keys(JSON.parse(document.querySelector('#watch-quotes')?.textContent||'{}')).length===2)
+  const initialQueries=quoteQueries.length
+  // Quote-only watchlist subscriptions do not wait for intraday data to stop polling.
+  for(const stock of symbols) watchSocket.send(JSON.stringify({type:'snapshot',symbol:stock,quote:{symbol:stock,price:6,changePct:1,fetchedAt:Date.now()+1,source:'push'},updatedAt:Date.now()}))
+  await watchPage.waitForFunction(()=>JSON.parse(document.querySelector('#watch-quotes').textContent)['600403.SH'].price===6)
+  await watchPage.clock.fastForward(16_000)
+  assert.equal(quoteQueries.length,initialQueries,'fresh watchlist quote pushes suppress HTTP polling')
+  await watchPage.clock.fastForward(45_000)
+  await watchPage.clock.fastForward(15_000)
+  await watchPage.waitForFunction(()=>JSON.parse(document.querySelector('#watch-quotes').textContent)['600403.SH'].price===5.02)
+  assert(quoteQueries.length>initialQueries,'stale watchlist quotes restore HTTP fallback')
+  console.log('PASS: watchlist subscribes all stocks, updates quotes without intraday, suppresses HTTP when fresh and resumes after timeout')
 } finally {
   await browser.close()
 }

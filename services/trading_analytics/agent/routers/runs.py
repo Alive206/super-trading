@@ -17,9 +17,11 @@ from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
+from agent.clients.catalog import fetch_available_models
+from agent.clients.user import NoLLMConfigError, UserClient
 from agent.store import runs
 from shared.db import Connectable
-from shared.http import ok
+from shared.http import CODE_BAD_REQUEST, CODE_CONFLICT, CODE_INTERNAL, AppError, ok
 
 SSE_KEEPALIVE_SECONDS = 15.0
 SSE_POLL_SECONDS = 0.1
@@ -41,6 +43,7 @@ class MessageIn(BaseModel):
     clientRequestId: str = Field(min_length=1, max_length=64)
     question: str = Field(min_length=1, max_length=MAX_QUESTION_CHARS)
     symbols: list[str] = Field(default_factory=list, max_length=MAX_SYMBOLS)
+    model: str | None = Field(default=None, max_length=100)
     chartClient: bool = False
 
 
@@ -103,6 +106,30 @@ def _envelope(code: int, msg: str, data: Any) -> JSONResponse:
 
 def build_router(pool: Connectable, starter: RunStarter) -> APIRouter:
     router = APIRouter(prefix="/internal/agent")
+
+    @router.get("/models")
+    async def list_available_models(
+        request: Request,
+        x_user_id: str | None = Header(default=None, alias="X-User-Id"),
+        x_request_id: str | None = Header(default=None, alias="X-Request-Id"),
+    ) -> dict[str, Any]:
+        user_id = _user_id(x_user_id)
+        user: UserClient = request.app.state.user_client
+        try:
+            config = await user.effective_llm_config(user_id, x_request_id or "model-catalog")
+        except NoLLMConfigError as exc:
+            raise AppError(409, CODE_CONFLICT, "请先配置模型 API 地址和 API Key") from exc
+        try:
+            models = await fetch_available_models(config)
+        except ValueError as exc:
+            raise AppError(400, CODE_BAD_REQUEST, str(exc)) from exc
+        except Exception as exc:
+            raise AppError(
+                502,
+                CODE_INTERNAL,
+                "获取模型目录失败，请检查 API 地址、Key 和服务商兼容性",
+            ) from exc
+        return ok({"items": models})
 
     @router.post("/conversations", status_code=201)
     async def create_conversation(
@@ -186,6 +213,10 @@ def build_router(pool: Connectable, starter: RunStarter) -> APIRouter:
         for s in body.symbols:
             if not _SYMBOL_RE.match(s):
                 return _envelope(400, f"标的代码格式错误：{s}", None)
+        if body.model is not None:
+            body.model = body.model.strip()
+            if not body.model:
+                return _envelope(400, "模型 ID 不能为空", None)
 
         if await runs.get_conversation(pool, user_id, conversation_id) is None:
             return _envelope(404, "会话不存在", None)
@@ -198,6 +229,7 @@ def build_router(pool: Connectable, starter: RunStarter) -> APIRouter:
                 client_request_id=body.clientRequestId,
                 question=body.question,
                 symbols=body.symbols,
+                requested_model=body.model,
             )
         except runs.ActiveRunConflictError:
             return _envelope(409, "该会话已有进行中的运行，请等待完成", None)

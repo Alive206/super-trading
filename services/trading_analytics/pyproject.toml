@@ -17,6 +17,9 @@ dependencies = [
     "langgraph>=1.2",
     "langgraph-checkpoint-postgres>=3.2",
     "langchain-openai>=1.8",
+    "langchain-anthropic>=1.9.0",
+    "langchain-google-genai>=4.5.4",
+    "anthropic>=0.84,<1",
 ]
 
 [dependency-groups]

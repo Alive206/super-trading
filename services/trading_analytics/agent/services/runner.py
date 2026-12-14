@@ -67,7 +67,7 @@ async def execute(deps: RunDeps, run: runs.RunRecord, model_main: str | None = N
 
         cfg = await deps.user.effective_llm_config(run.user_id, request_id=str(run.id))
         secrets.append(cfg.api_key)
-        model_name = model_main or cfg.model_main
+        model_name = run.requested_model or model_main or cfg.model_main
         llm = build_chat_model(cfg, model_name)
         await runs.set_status(deps.pool, run.id, "running", model=model_name)
 

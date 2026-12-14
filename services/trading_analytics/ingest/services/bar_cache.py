@@ -17,6 +17,7 @@ from ingest.services import adjustment, clean
 from ingest.store import market
 from ingest.timeutil import today_shanghai
 from shared.db import Pool
+from shared.timeouts import MARKET_SOURCE_SECONDS
 
 log = logging.getLogger(__name__)
 
@@ -59,7 +60,8 @@ async def bars(
             if needs_page or tail_missing:
                 if history_start is None:
                     history_start = await call_with_retry(
-                        history.first_date, symbol, timeout=4, retries=1, label="history start"
+                        history.first_date, symbol, timeout=MARKET_SOURCE_SECONDS,
+                        retries=1, label="history start"
                     )
                 assert history_start is not None
                 cursor = end
@@ -84,7 +86,7 @@ async def bars(
                         period,
                         start,
                         cursor,
-                        timeout=4,
+                        timeout=MARKET_SOURCE_SECONDS,
                         retries=1,
                         label="history page",
                     )

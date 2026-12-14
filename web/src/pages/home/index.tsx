@@ -1,8 +1,9 @@
 import { useMarket } from "./hooks/useMarket";
 import { useRef } from "react";
+import type { StockItem } from "@/api";
 import { StockList } from "./components/StockList";
 import { ChartWorkspace } from "./components/ChartWorkspace";
-import { ChatPanel } from "./components/ChatPanel";
+import { ChatPanel, type ChatPanelHandle } from "./components/ChatPanel";
 import { ResizablePanel } from "@/components/common/ResizablePanel";
 import { useWorkspaceLayout } from "./hooks/useWorkspaceLayout";
 import { panelBounds } from "./lib/workspace-layout";
@@ -11,6 +12,12 @@ export default function HomePage() {
   const market = useMarket();
   const containerRef = useRef<HTMLDivElement>(null);
   const panels = useWorkspaceLayout(containerRef);
+  const chatRef = useRef<ChatPanelHandle>(null);
+  function analyzeStock(stock: StockItem) {
+    market.setSelected(stock);
+    panels.toggle("chat", false);
+    chatRef.current?.analyze(stock);
+  }
   return (
     <div
       ref={containerRef}
@@ -30,6 +37,7 @@ export default function HomePage() {
       >
         <StockList
           market={market}
+          onAnalyze={analyzeStock}
           onHide={() => panels.toggle("stocks", true)}
         />
       </ResizablePanel>
@@ -38,7 +46,9 @@ export default function HomePage() {
         stocksHidden={panels.layout.stocksHidden}
         chatHidden={panels.layout.chatHidden}
         onShowStocks={() => panels.toggle("stocks", false)}
-        onShowChat={() => panels.toggle("chat", false)}
+        onShowChat={() => {
+          panels.toggle("chat", false);
+        }}
       />
       <ResizablePanel
         id="ai-chat-panel"
@@ -52,6 +62,7 @@ export default function HomePage() {
         onReset={() => panels.reset("chat")}
       >
         <ChatPanel
+          ref={chatRef}
           stock={market.selected}
           onHide={() => panels.toggle("chat", true)}
         />

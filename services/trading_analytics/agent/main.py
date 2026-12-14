@@ -36,6 +36,7 @@ from shared.http import install_handlers, ok
 from shared.internal_auth import install_internal_auth
 from shared.registry import EtcdRegistrar
 from shared.settings import settings
+from shared.timeouts import MARKET_QUERY_SECONDS
 
 log = logging.getLogger(__name__)
 
@@ -91,7 +92,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         account_center_client = ServiceClient(
             "account_center", account_center_source, internal_secret=secret
         )
-        ingest_client = ServiceClient("ingest", ingest_source, internal_secret=secret)
+        ingest_client = ServiceClient(
+            "ingest", ingest_source, internal_secret=secret,
+            timeout=MARKET_QUERY_SECONDS, total_timeout=MARKET_QUERY_SECONDS,
+        )
         stack.push_async_callback(account_center_client.aclose)
         stack.push_async_callback(ingest_client.aclose)
 
@@ -145,6 +149,9 @@ def create_app() -> FastAPI:
                 "eventProjection": 1,
                 "architecture": "react",
                 "strategies": True,
+                "simpleStrategyCreation": True,
+                "forecastSummary": True,
+                "marketQueryTimeoutSeconds": MARKET_QUERY_SECONDS,
                 "subgraphs": ["technical", "strategy_compile", "strategy_execution"],
             }
         )

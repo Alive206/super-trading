@@ -168,3 +168,44 @@ func respText(t *testing.T, r *types.SetUserLLMConfigResp) string {
 	t.Helper()
 	return r.BaseUrl + " " + r.ApiKeyLast4 + " " + r.ModelMain + " " + r.ModelFast + " " + r.UpdatedAt
 }
+
+func TestRepeatedSaveKeepsKeyAndOverwritesCatalogAndProtocol(t *testing.T) {
+	sc, cleanup := setup(t)
+	defer cleanup()
+	seedUser(t, sc)
+	ctx := context.Background()
+	logic := NewSetUserLLMConfigLogic(ctx, sc)
+	_, err := logic.SetUserLLMConfig(&types.SetUserLLMConfigReq{
+		UserId: testUserID, BaseUrl: "https://api.example.com/v1", ApiKey: writeMarker,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range []string{"openai-chat-completions", "anthropic-messages", "gemini-api", "openai-responses"} {
+		resp, err := logic.SetUserLLMConfig(&types.SetUserLLMConfigReq{
+			UserId: testUserID, BaseUrl: "https://api.example.com", ApiProtocol: value,
+			DisplayName: "自定义", ModelMain: "chosen-model",
+			Models: []types.ModelCatalogEntry{{Name: "测试模型", Model: "chosen-model"}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.ApiProtocol != value || resp.ApiKeyLast4 != domain.Last4(writeMarker) {
+			t.Fatal("save did not preserve the key or overwrite the protocol")
+		}
+		got, err := NewGetUserLLMConfigLogic(ctx, sc).GetUserLLMConfig(&types.GetUserLLMConfigReq{UserId: testUserID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.ApiProtocol != value || len(got.Models) != 1 || got.Models[0].Model != "chosen-model" {
+			t.Fatal("catalog or protocol did not round trip")
+		}
+		effective, err := NewEffectiveLLMConfigLogic(ctx, sc).EffectiveLLMConfig(&types.EffectiveLLMConfigReq{UserId: testUserID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if effective.ApiProtocol != value || effective.ApiKey != writeMarker {
+			t.Fatal("effective config did not preserve the key or protocol")
+		}
+	}
+}

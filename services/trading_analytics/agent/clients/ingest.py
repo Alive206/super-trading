@@ -45,15 +45,17 @@ class IngestClient:
         self._client = client
 
     async def calendar(self, day: str, request_id: str) -> dict[str, Any]:
-        data = await self._client.get("/internal/market/calendar", params={"date": day},
-                                      headers=_headers(request_id))
+        data = await self._client.get(
+            "/internal/market/calendar", params={"date": day}, headers=_headers(request_id)
+        )
         if not isinstance(data, dict):
             raise ValueError("invalid calendar")
         return data
 
     async def search(self, query: str, request_id: str) -> list[dict[str, Any]]:
         data = await self._client.get(
-            "/internal/market/stocks/search", params={"q": query, "limit": 10},
+            "/internal/market/stocks/search",
+            params={"q": query, "limit": 10},
             headers=_headers(request_id),
         )
         return _items(data)
@@ -62,17 +64,44 @@ class IngestClient:
         if kind not in {"indices", "sectors"}:
             raise ValueError("unknown market overview")
         data = await self._client.get(
-            f"/internal/market/stocks/{kind}", headers=_headers(request_id),
+            f"/internal/market/stocks/{kind}",
+            headers=_headers(request_id),
         )
         if not isinstance(data, dict):
             raise ValueError("invalid market overview")
         return data
 
-    async def bars(self, symbol: str, limit: int, request_id: str) -> list[Bar]:
+    async def screen(self, definition: dict[str, Any], day: str, request_id: str) -> dict[str, Any]:
+        data = await self._client.post(
+            "/internal/market/screen",
+            body={"definition": definition, "date": day},
+            headers=_headers(request_id),
+        )
+        if not isinstance(data, dict):
+            raise ValueError("invalid market screening response")
+        return data
+
+    async def running_jobs(self, request_id: str) -> list[str]:
+        data = await self._client.get("/internal/jobs", headers=_headers(request_id))
+        if not isinstance(data, dict) or not isinstance(data.get("running"), list):
+            raise ValueError("invalid ingest job status")
+        return [str(job) for job in data["running"]]
+
+    async def ensure_backfill(self, request_id: str) -> dict[str, Any]:
+        data = await self._client.post(
+            "/internal/jobs/backfill/ensure", body={}, headers=_headers(request_id)
+        )
+        if not isinstance(data, dict):
+            raise ValueError("invalid ingest backfill response")
+        return data
+
+    async def bars(
+        self, symbol: str, limit: int, request_id: str, adjust: str = "qfq"
+    ) -> list[Bar]:
         """Daily forward-adjusted bars, oldest first."""
         data = await self._client.get(
             f"/internal/market/stocks/{quote(symbol)}/bars",
-            params={"period": "day", "adjust": "qfq", "limit": limit},
+            params={"period": "day", "adjust": adjust, "limit": limit},
             headers=_headers(request_id),
         )
         bars = [

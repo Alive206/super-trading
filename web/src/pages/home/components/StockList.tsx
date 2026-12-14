@@ -5,6 +5,8 @@ import {
   Settings,
   Star,
   PanelLeftClose,
+  Sparkles,
+  X,
 } from "lucide-react";
 import { AppMenu } from "@/components/common/AppMenu";
 import { AppDialog } from "@/components/common/AppDialog";
@@ -15,13 +17,16 @@ import { number } from "../lib/indicators";
 import type { MarketState } from "../hooks/useMarket";
 import type { MarketTab } from "../type";
 import { STOCK_MIME } from "../lib/stock-reference";
+import type { StockItem } from "@/api";
 
 export function StockList({
   market,
   onHide,
+  onAnalyze,
 }: {
   market: MarketState;
   onHide: () => void;
+  onAnalyze: (stock: StockItem) => void;
 }) {
   const [tab, setTab] = useState<MarketTab>("watchlist");
   const [manage, setManage] = useState(false);
@@ -41,7 +46,7 @@ export function StockList({
       aria-label="股票列表"
     >
       <div className="stock-search flex items-center gap-1">
-        <label className="search-field flex min-w-0 flex-1 items-center gap-2">
+        <div className="search-field flex min-w-0 flex-1 items-center gap-2">
           <Search size={19} />
           <input
             aria-label="搜索股票"
@@ -49,7 +54,16 @@ export function StockList({
             value={market.query}
             onChange={(e) => market.setQuery(e.target.value)}
           />
-        </label>
+          {!!market.query && (
+            <IconButton
+              label="清空搜索"
+              className="h-6 w-6 p-1"
+              onClick={() => market.setQuery("")}
+            >
+              <X size={14} />
+            </IconButton>
+          )}
+        </div>
         <AppMenu
           label="股票列表操作"
           trigger={
@@ -117,14 +131,10 @@ export function StockList({
       <div className="stock-rows min-h-0 flex-1 overflow-y-auto">
         {market.searching && <p className="empty-hint">搜索中…</p>}
         {filtered.map((stock) => {
-          const bars = market.quotes[stock.symbol],
-            last = bars?.at(-1),
-            previous = bars?.at(-2);
-          const price = last?.close;
-          const change =
-            last && previous
-              ? ((last.close - previous.close) / previous.close) * 100
-              : undefined;
+          const quote = market.quotes[stock.symbol];
+          const price = quote?.price ?? undefined;
+          const change = quote?.changePct ?? (price != null && quote?.previousClose != null && quote.previousClose > 0
+            ? ((price - quote.previousClose) / quote.previousClose) * 100 : undefined);
           return (
             <div
               key={stock.symbol}
@@ -180,6 +190,8 @@ export function StockList({
                     : `${change >= 0 ? "+" : ""}${number(change)}%`}
                 </span>
               </button>
+              <IconButton label={`AI分析 ${stock.name}`} className="stock-analyze"
+                onClick={() => onAnalyze(stock)}><Sparkles size={14} /></IconButton>
             </div>
           );
         })}

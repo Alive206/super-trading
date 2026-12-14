@@ -5,8 +5,10 @@ export interface Rule {
 }
 export interface StrategyDefinition {
   name: string;
-  universe: {type: 'fixed' | 'watchlist'; symbols: string[]};
-  period: 'day'; adjust: 'qfq'; condition: Rule;
+  universe: {type: 'fixed' | 'watchlist' | 'market'; symbols: string[]};
+  period: 'day'; adjust: 'qfq' | 'raw'; condition: Rule;
+  selection?: {metric: 'return'; window: number; top: number} | null;
+  assumptions?: string[];
 }
 export interface Strategy {
   id: number; name: string; version: number;
@@ -17,7 +19,7 @@ export interface Strategy {
 }
 export interface StrategyDraft {
   id: number; jobId: number; status: 'queued' | 'running' | 'ready' | 'clarification' | 'failed';
-  result: {definition?: StrategyDefinition; explanation?: string; questions?: string[]} | null;
+  result: {definition?: StrategyDefinition; explanation?: string; assumptions?: string[]; questions?: string[]} | null;
 }
 export interface RuleResult {
   rule: string; value: boolean | null; children?: RuleResult[];
@@ -28,7 +30,9 @@ export interface StrategyExecution {
   run_id: number | null; scheduled_for: number; created_at: number;
   error: string | null; delivery_status: string | null;
   result: {summary?: string; answer?: string; researchError?: string; dataDate?: string;
-    items?: (RuleResult & {symbol: string; dataDate?: string; missing: string[]})[]} | null;
+    adjust?: 'qfq' | 'raw'; rankingScope?: 'market' | 'covered';
+    coverage?: {total: number; scanned: number; eligible: number; matched: number; missing: number; insufficient: number; unadjusted: number; timedOut: boolean};
+    items?: (RuleResult & {symbol: string; name?: string; rank?: number; score?: string | null; dataDate?: string; missing: string[]})[]} | null;
 }
 export interface Profile {
   username: string; email: string; pendingEmail: string; emailVerified: boolean;

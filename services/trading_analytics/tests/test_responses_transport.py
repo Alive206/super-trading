@@ -12,6 +12,7 @@ from agent.clients.llm import build_chat_model
 from agent.clients.user import LLMConfig
 from agent.graph.nodes import message_text
 from agent.tools.chart_analysis import AnalysisRequest
+from tests.react_fakes import forecast_answer
 from tests.test_chart_analysis import request
 from tests.test_llm_safety import _resolver
 
@@ -167,7 +168,7 @@ async def test_real_responses_stream_drives_react_tool_loop() -> None:
             assert observation["datasetId"] and observation["evidenceIds"] == ["E1", "E2"]
             assert any(x.get("type") == "function_call" and x["call_id"] == outputs[0]["call_id"]
                        for x in body["input"])
-            text = "收盘118元 [E1]。"
+            text = forecast_answer("收盘118元 [E1]。")
             item = {"id": "msg_final", "type": "message", "role": "assistant",
                     "status": "completed", "content": [
                         {"type": "output_text", "text": text, "annotations": []}]}
@@ -198,4 +199,4 @@ async def test_real_responses_stream_drives_react_tool_loop() -> None:
         )
         assert result["tool_calls"] == 1 and result["model_calls"] == 2
         assert result["validation"]["passed"]
-        assert result["final"] == "收盘118元 [E1]。"
+        assert result["final"] == forecast_answer("收盘118元 [E1]。")

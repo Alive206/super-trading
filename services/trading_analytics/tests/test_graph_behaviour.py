@@ -15,7 +15,7 @@ from agent.clients.ingest import HotRecord, NewsRecord
 from agent.graph.nodes import build_graph
 from agent.graph.runtime import RunContext
 from agent.tools.indicators import Bar
-from tests.react_fakes import ScriptedModel, call, standard_model
+from tests.react_fakes import ScriptedModel, call, forecast_answer, standard_model
 
 TODAY = date(2026, 11, 28)
 
@@ -78,7 +78,7 @@ def _run(llm_responses: list[str], ingest: FakeIngest, symbols: list[str] | None
     return out, llm
 
 
-GOOD_ANSWER = (
+GOOD_ANSWER = forecast_answer(
     "结论：短期中性。收盘价 118.00 元 [E1]，近期有新闻 [E3] [E4]。"
     "情景一：突破则看涨。情景二：跌破则看跌。仅供研究参考，不构成投资建议。"
 )

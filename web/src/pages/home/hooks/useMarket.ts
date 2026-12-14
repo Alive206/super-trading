@@ -4,7 +4,6 @@ import {
   removeFromWatchlist,
   searchStocks,
   getWatchlist,
-  getBars,
   getBarResult,
   syncStock,
   errorMessage,
@@ -12,6 +11,7 @@ import {
   type Bar,
   type Adjust,
 } from "@/api";
+import { useWatchlistQuotes } from "./useWatchlistQuotes";
 
 export function useMarket() {
   const [stocks, setStocks] = useState<StockItem[]>([]);
@@ -24,7 +24,7 @@ export function useMarket() {
   const [actualAdjust, setActualAdjust] = useState<Adjust>("raw");
   const [hasMore, setHasMore] = useState(true);
   const [historyBoundary, setHistoryBoundary] = useState<{ historyStart?: string | null; listingDate?: string | null }>({});
-  const [quotes, setQuotes] = useState<Record<string, Bar[]>>({});
+  const quotes = useWatchlistQuotes(watchlist);
   const [query, setQuery] = useState("");
   const [adjust, setAdjust] = useState<Adjust>("qfq");
   const [loading, setLoading] = useState(true);
@@ -99,12 +99,8 @@ export function useMarket() {
     async function hydrate() {
       while (!stale && next < watchlist.length) {
         const symbol = watchlist[next++];
-        const results = await Promise.allSettled([
-          searchStocks(symbol.split(".")[0]),
-          getBars(symbol, "day", "raw", 2),
-        ]);
+        const [details] = await Promise.allSettled([searchStocks(symbol.split(".")[0])]);
         if (stale) return;
-        const [details, prices] = results;
         if (details.status === "fulfilled") {
           const stock = details.value.find((s) => s.symbol === symbol);
           if (stock)
@@ -112,8 +108,6 @@ export function useMarket() {
               old.map((s) => (s.symbol === symbol ? stock : s)),
             );
         }
-        if (prices.status === "fulfilled")
-          setQuotes((old) => ({ ...old, [symbol]: prices.value }));
       }
     }
     void Promise.allSettled(
@@ -145,7 +139,6 @@ export function useMarket() {
         setHistoryBoundary({historyStart: result.historyStart, listingDate: result.listingDate});
         if (result.cacheWarning) setError(result.cacheWarning);
         setBarsScope(`${selectedSymbol}:${adjust}`);
-        setQuotes((old) => ({ ...old, [selectedSymbol]: values }));
       } catch (e) {
         if (id === requestRef.current) {
           setError(errorMessage(e));

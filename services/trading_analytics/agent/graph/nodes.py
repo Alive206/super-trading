@@ -15,6 +15,7 @@ from langgraph.runtime import Runtime
 
 from agent.graph import rules
 from agent.graph.events import emit, trace
+from agent.graph.forecast import ensure_forecast, forecast_problems, incomplete_response
 from agent.graph.prompts import REACT_PROMPT
 from agent.graph.prompts import SYSTEM_PROMPT as SYSTEM_PROMPT
 from agent.graph.runtime import RunContext
@@ -36,12 +37,11 @@ def message_text(content: Any) -> str:
 
 def assessment_numbers(item: dict[str, Any]) -> dict[str, float]:
     values: dict[str, float] = {}
-    for key in ("left", "right", "previousLeft", "previousRight"):
+    for key in ("left", "right", "previousLeft", "previousRight", "score"):
         if item.get(key) is not None:
             values[key] = float(item[key])
     for index, child in enumerate(item.get("children", [])):
-        values.update({f"{index}.{key}": value
-                       for key, value in assessment_numbers(child).items()})
+        values.update({f"{index}.{key}": value for key, value in assessment_numbers(child).items()})
     return values
 
 
@@ -64,6 +64,7 @@ class AgentState(TypedDict, total=False):
     confidence: str
     validation: dict[str, Any]
     usage: dict[str, int]
+    generation_issue: str
 
 
 async def prepare(state: AgentState, runtime: Runtime[RunContext]) -> dict[str, Any]:
@@ -99,12 +100,18 @@ async def prepare(state: AgentState, runtime: Runtime[RunContext]) -> dict[str, 
     if ctx.strategy_assessment:
         for item in ctx.strategy_assessment.get("items", []):
             if item.get("dataDate") and not item.get("missing"):
-                initial_evidence.append({
-                    "id": f"E{len(initial_evidence) + 1}", "kind": "technical",
-                    "symbol": item["symbol"], "source": "ingest日线 / 策略规则计算",
-                    "text": json.dumps(item, ensure_ascii=False),
-                    "published": item["dataDate"], "numbers": assessment_numbers(item), "url": None,
-                })
+                initial_evidence.append(
+                    {
+                        "id": f"E{len(initial_evidence) + 1}",
+                        "kind": "technical",
+                        "symbol": item["symbol"],
+                        "source": "ingest日线 / 策略规则计算",
+                        "text": json.dumps(item, ensure_ascii=False),
+                        "published": item["dataDate"],
+                        "numbers": assessment_numbers(item),
+                        "url": None,
+                    }
+                )
     return {
         "messages": messages,
         "evidence": initial_evidence,
@@ -132,9 +139,12 @@ def model_input(state: AgentState, ctx: RunContext, closing: bool) -> list[BaseM
         content += (
             "\n策略条件由程序计算，必须按strategyAssessment原样解释，不得覆盖条件状态。"
             "后台图表只代表已计算，不能宣称浏览器已绘制。"
+            "如rankingScope=covered，排名只适用于已覆盖标的，必须说明覆盖数，不能称为全市场最强。"
+            "筛选分数使用assessment.adjust口径；后续技术工具如用不同复权口径，必须分别说明。"
         )
     if closing:
         content += "\n研究预算已用尽，不得调用工具。根据已有证据给出答案或说明数据缺失。"
+        content += "必须优先完成最后的未来1—5个交易日趋势预测总结，不能停在中间数据章节。"
     return [SystemMessage(content=content), *state.get("messages", [])]
 
 
@@ -172,7 +182,7 @@ async def agent(state: AgentState, runtime: Runtime[RunContext]) -> dict[str, An
         )
     except (AttributeError, NotImplementedError) as exc:
         trace(step_id, title, "failed", "模型不支持函数工具调用", kind="node", node="agent")
-        raise ValueError("当前模型不支持 Responses function calling，无法运行 ReAct") from exc
+        raise ValueError("当前模型不支持 function calling（函数工具调用），无法运行 ReAct") from exc
     emit("draft_reset", round=state.get("rounds", 0) + 1)
     combined: Any = None
     pending = ""
@@ -244,6 +254,11 @@ async def agent(state: AgentState, runtime: Runtime[RunContext]) -> dict[str, An
         "pending_calls": normalized,
         "draft": "" if calls else text,
         "rounds": state.get("rounds", 0) + (0 if calls else 1),
+        "generation_issue": (
+            "模型输出达到长度上限，需精简正文并完整给出最后的预测总结"
+            if incomplete_response(getattr(combined, "response_metadata", {}))
+            else ""
+        ),
     }
 
 
@@ -396,7 +411,17 @@ async def validate(state: AgentState, runtime: Runtime[RunContext]) -> dict[str,
     verdict = rules.critique(
         state.get("draft", ""), state_evidence(state), ctx.today or rules.today_shanghai()
     )
-    problems = verdict.problems
+    problems = [
+        *verdict.problems,
+        *forecast_problems(
+            state.get("draft", ""),
+            state.get("evidence", []),
+            sorted(ctx.allowed_symbols),
+            ctx.today or rules.today_shanghai(),
+        ),
+    ]
+    if state.get("generation_issue"):
+        problems.append(state["generation_issue"])
     if not state.get("draft", "").strip():
         problems = [*problems, "模型没有返回可见答案"]
     trace(
@@ -444,6 +469,9 @@ async def finalize(state: AgentState, runtime: Runtime[RunContext]) -> dict[str,
     rank = {"low": 0, "medium": 1, "high": 2}
     confidence = min(confidences.values(), key=rank.__getitem__) if confidences else "low"
     body = state.get("draft", "").strip() or "证据不足，未能完成本次研究，请缩小范围后重试。"
+    body, forecast_fallback = ensure_forecast(
+        body, state.get("evidence", []), sorted(ctx.allowed_symbols), today
+    )
     if state.get("problems"):
         body = (
             "注意：以下结论未通过证据校验，仅供参考。\n"
@@ -467,7 +495,11 @@ async def finalize(state: AgentState, runtime: Runtime[RunContext]) -> dict[str,
     return {
         "final": body,
         "confidence": confidence,
-        "validation": {**state.get("validation", {}), "confidenceBySymbol": confidences},
+        "validation": {
+            **state.get("validation", {}),
+            "confidenceBySymbol": confidences,
+            "forecastFallback": forecast_fallback,
+        },
         "usage": {
             "modelCalls": state.get("model_calls", 0),
             "toolCalls": state.get("tool_calls", 0),

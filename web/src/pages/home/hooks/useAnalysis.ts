@@ -64,6 +64,7 @@ export function useAnalysis({ symbol }: Props) {
     id: string;
     conversationId: number | null;
     symbols: string;
+    model: string;
   } | null>(null);
 
   const streamRef = useRef<{ stop: () => void } | null>(null);
@@ -236,17 +237,24 @@ export function useAnalysis({ symbol }: Props) {
     [],
   );
 
-  function startNew() {
-    if (running || sendingRef.current) return;
+  const startNew = useCallback((force = false) => {
+    if (sendingRef.current || (running && !force)) return false;
     stopStream();
     generationRef.current++;
     setActiveId(null);
     setMessages([]);
+    setRunning(false);
+    setDraft("");
+    setCharts([]);
+    setTrace([]);
+    setChartRunId(null);
+    setStatus(null);
     setLastRun(null);
     setError(null);
     retryRef.current = null;
     setQuestion("");
-  }
+    return true;
+  }, [running, stopStream]);
 
   function select(id: number) {
     if (id === activeId || sendingRef.current) return;
@@ -256,10 +264,13 @@ export function useAnalysis({ symbol }: Props) {
     setActiveId(id);
   }
 
-  async function submit(message = question, references: string[] = []) {
+  async function submit(message = question, references: string[] = [], model = "") {
     const text = message.trim();
     if (!text || text.length > 2000 || running || sendingRef.current) return false;
-    const symbols = references.length ? [...new Set(references)] : symbol ? [symbol] : [];
+    // Follow-ups inherit the conversation scope. Browsing another chart must not
+    // silently replace the stock being discussed; explicit references still switch it.
+    const symbols = references.length ? [...new Set(references)]
+      : messages.length === 0 && symbol ? [symbol] : [];
     if (symbols.length > 5) return false;
     sendingRef.current = true;
     setSending(true);
@@ -279,14 +290,16 @@ export function useAnalysis({ symbol }: Props) {
         !retryRef.current ||
         retryRef.current.text !== text ||
         retryRef.current.symbols !== symbols.join(",") ||
+        retryRef.current.model !== model ||
         retryRef.current.conversationId !== conversationId
       )
-        retryRef.current = { text, id: newRequestId(), conversationId, symbols: symbols.join(",") };
+        retryRef.current = { text, id: newRequestId(), conversationId, symbols: symbols.join(","), model };
       const accepted = await askQuestion(
         conversationId,
         retryRef.current.id,
         text,
         symbols,
+        model || undefined,
       );
       retryRef.current = null;
       setQuestion("");

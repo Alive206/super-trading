@@ -13,6 +13,7 @@ from ingest.datasource.errors import SourceError
 from ingest.datasource.live import number, price
 from ingest.datasource.symbols import sina_code, split_symbol
 from ingest.timeutil import TZ
+from shared.timeouts import MARKET_SOURCE_SECONDS
 
 INDEXES = (
     ("000001.SH", "上证指数"),
@@ -27,7 +28,7 @@ def _get(url: str, *, sina: bool = False, params: dict[str, str] | None = None) 
             url,
             params=params,
             headers={"Referer": "https://finance.sina.com.cn/" if sina else "https://gu.qq.com/"},
-            timeout=2,
+            timeout=MARKET_SOURCE_SECONDS,
         )
         response.raise_for_status()
         return response

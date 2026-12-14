@@ -302,11 +302,13 @@ export async function askQuestion(
   clientRequestId: string,
   question: string,
   symbols: string[],
+  model?: string,
 ): Promise<{ runId: number; status: string }> {
   return request('POST', `/agent/conversations/${conversationId}/messages`, {
     clientRequestId,
     question,
     symbols,
+    model,
     chartClient: true,
   })
 }
@@ -415,18 +417,31 @@ export function parseSseBlock(block: string): RunEvent | null {
 
 export interface ModelConfig {
   hasKey: boolean
+  displayName: string
   baseUrl: string
   apiKeyLast4: string
+  apiProtocol: ModelProtocol
   modelMain: string
   modelFast: string
+  models: ModelCatalogEntry[]
   updatedAt: string
 }
 
+export type ModelProtocol = "openai-chat-completions" | "openai-responses" | "anthropic-messages" | "gemini-api"
+
+export interface ModelCatalogEntry {
+  name: string
+  model: string
+}
+
 export interface ModelConfigInput {
+  displayName: string
   baseUrl: string
   apiKey: string
+  apiProtocol: ModelProtocol
   modelMain: string
   modelFast: string
+  models: ModelCatalogEntry[]
 }
 
 // 读取自己的配置。响应不含 Key，只有是否已设置与末 4 位。
@@ -434,7 +449,11 @@ export function getModelConfig(): Promise<ModelConfig> {
   return request<ModelConfig>('GET', '/account/llm-config')
 }
 
-// 保存会覆盖整组配置，所以每次保存都要重新提交 Key。响应不含 Key。
+export async function getAvailableModels(): Promise<ModelCatalogEntry[]> {
+  return (await request<{ items: ModelCatalogEntry[] }>('GET', '/agent/models')).items
+}
+
+// 保存覆盖配置；apiKey 留空时保留已存密文，响应不含 Key。
 export async function saveModelConfig(input: ModelConfigInput): Promise<ModelConfig> {
   const saved = await request<Omit<ModelConfig, 'hasKey'>>('PUT', '/account/llm-config', input)
   return { ...saved, hasKey: true }

@@ -45,6 +45,10 @@ export function AnalysisMessage({ content, runId, pending = false }: {
   return <>
     <ToolChain steps={trace} settled/>
     {runId && charts.map((artifact) => <AnalysisChart key={artifact.id} artifact={artifact} runId={runId} />)}
+    {!!run?.result?.notes?.length && <details className="mb-4 text-xs text-muted-foreground">
+      <summary className="cursor-pointer">数据缺口（{run.result.notes.length}）</summary>
+      {run.result.notes.map(note => <p className="mt-2 mb-0" key={note}>{note}</p>)}
+    </details>}
     <ReactMarkdown remarkPlugins={[remarkGfm, remarkAnalysis]} components={{
       a: ({ href, children }) => {
         const citation = /^#evidence-(E[1-9]\d*)$/.exec(href ?? "");

@@ -4,7 +4,7 @@ import logging
 from datetime import date, timedelta
 
 from ingest.datasource import akshare_src
-from ingest.datasource.errors import SourceError
+from ingest.datasource.errors import SourceError, SourceRateLimitedError
 from ingest.datasource.fetch import call_with_retry
 from ingest.datasource.models import RawBar, RawFactor, RawStock
 from ingest.datasource.tushare_src import TushareSource
@@ -28,9 +28,7 @@ async def fetch_stocks() -> tuple[list[RawStock], Source]:
 
 async def fetch_calendar(start: date, end: date) -> list[tuple[date, bool]]:
     try:
-        return await call_with_retry(
-            _tushare.trade_calendar, start, end, label="tushare trade_cal"
-        )
+        return await call_with_retry(_tushare.trade_calendar, start, end, label="tushare trade_cal")
     except SourceError as exc:
         log.warning("tushare trade calendar unavailable, using akshare: %s", exc)
     open_days = set(await call_with_retry(akshare_src.trade_calendar, label="akshare trade_cal"))
@@ -48,7 +46,12 @@ async def fetch_bars(
         bars = await call_with_retry(
             _tushare.bars, symbol, period, start, end, label=f"tushare {label}"
         )
-        return bars, "tushare"
+        if bars:
+            return bars, "tushare"
+        log.warning("tushare %s returned no bars, trying akshare", label)
+    except SourceRateLimitedError:
+        # A provider limit applies to the account, not just this symbol; avoid a retry storm.
+        raise
     except SourceError as exc:
         log.warning("tushare %s unavailable, using akshare: %s", label, exc)
     bars = await call_with_retry(

@@ -29,11 +29,17 @@ from agent.store import runs
 from shared.db import Pool, create_pool
 from shared.http import install_handlers
 from tests.react_fakes import standard_model
-from tests.test_graph_behaviour import GOOD_ANSWER, FakeIngest, _bars, _news
+from tests.test_graph_behaviour import GOOD_ANSWER, TODAY, FakeIngest, _bars, _news
 from tests.test_runner import FakeUser, _cfg
 
 DSN = os.environ.get("ST_TEST_DSN", "")
 pytestmark = pytest.mark.skipif(not DSN, reason="ST_TEST_DSN is not set")
+
+
+@pytest.fixture(autouse=True)
+def stable_research_date(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("agent.graph.rules.today_shanghai", lambda: TODAY)
+
 
 if sys.platform == "win32":
     import asyncio
@@ -89,8 +95,11 @@ def _deps(pool: Pool, user: FakeUser, ingest: Any) -> runner.RunDeps:
 async def _new_run(pool: Pool, user_id: int, tag: str) -> runs.RunRecord:
     conv = await runs.create_conversation(pool, user_id, "t")
     run, _ = await runs.create_run_with_message(
-        pool, user_id=user_id, conversation_id=conv,
-        client_request_id=f"sess-{tag}", question="600519 怎么看",
+        pool,
+        user_id=user_id,
+        conversation_id=conv,
+        client_request_id=f"sess-{tag}",
+        question="600519 怎么看",
         symbols=["600519.SH"],
     )
     return run
@@ -115,7 +124,8 @@ async def test_successful_run_streams_tokens_then_done(
 
 
 async def test_chart_is_streamed_before_feedback_and_final_answer_receives_receipt(
-    pool: Pool, monkeypatch: pytest.MonkeyPatch,
+    pool: Pool,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import asyncio
 
@@ -165,24 +175,32 @@ async def test_successful_run_persists_assistant_reply_with_run_id(
 
 
 async def test_followup_receives_only_own_prior_complete_turn(
-    pool: Pool, monkeypatch: pytest.MonkeyPatch,
+    pool: Pool,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from agent.services.history import load_history
 
     model = standard_model(responses=[GOOD_ANSWER])
     monkeypatch.setattr(runner, "build_chat_model", lambda cfg, name: model)
     first = await _new_run(pool, USER_A, "history-context")
-    await runner.execute(_deps(pool, FakeUser(_cfg()), FakeIngest(
-        bars_result=_bars(118.0), news_result=_news(3))), first)
+    await runner.execute(
+        _deps(pool, FakeUser(_cfg()), FakeIngest(bars_result=_bars(118.0), news_result=_news(3))),
+        first,
+    )
     second, _ = await runs.create_run_with_message(
-        pool, user_id=USER_A, conversation_id=first.conversation_id,
-        client_request_id="history-followup", question="它的资金流如何", symbols=[],
+        pool,
+        user_id=USER_A,
+        conversation_id=first.conversation_id,
+        client_request_id="history-followup",
+        question="它的资金流如何",
+        symbols=[],
     )
     history = await load_history(pool, second)
     assert len(history) == 2
     assert history[-1]["symbols"] == ["600519.SH"]
     assert all(item["content"] != second.question for item in history)
     from dataclasses import replace
+
     assert await load_history(pool, replace(second, user_id=USER_B)) == []
 
 
@@ -225,8 +243,12 @@ async def test_rename_rejects_blank_title(app: FastAPI, pool: Pool) -> None:
 async def test_delete_removes_conversation_and_its_messages(app: FastAPI, pool: Pool) -> None:
     conv = await runs.create_conversation(pool, USER_A, "gone")
     await runs.create_run_with_message(
-        pool, user_id=USER_A, conversation_id=conv, client_request_id="d-1",
-        question="q", symbols=[],
+        pool,
+        user_id=USER_A,
+        conversation_id=conv,
+        client_request_id="d-1",
+        question="q",
+        symbols=[],
     )
     # Finish the run first: deleting a conversation with an active run is refused (see below).
     run = await runs.get_active_run(pool, conv)
@@ -256,8 +278,12 @@ async def test_delete_is_owner_only(app: FastAPI, pool: Pool) -> None:
 async def test_delete_is_refused_while_a_run_is_active(app: FastAPI, pool: Pool) -> None:
     conv = await runs.create_conversation(pool, USER_A, "busy")
     await runs.create_run_with_message(
-        pool, user_id=USER_A, conversation_id=conv, client_request_id="busy-1",
-        question="q", symbols=[],
+        pool,
+        user_id=USER_A,
+        conversation_id=conv,
+        client_request_id="busy-1",
+        question="q",
+        symbols=[],
     )
     async with _client(app, USER_A) as c:
         resp = await c.delete(f"/internal/agent/conversations/{conv}")

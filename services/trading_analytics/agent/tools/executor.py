@@ -19,6 +19,7 @@ from agent.graph.events import trace
 from agent.graph.runtime import RunContext
 from agent.tools import evidence as observations
 from agent.tools.registry import TOOLS, TechnicalArgs
+from shared.timeouts import MARKET_QUERY_SECONDS
 
 
 def public(value: Any, ctx: RunContext) -> Any:
@@ -206,13 +207,16 @@ async def execute_tool(
         args = spec.args.model_validate(call.get("args", {})).model_dump()
         symbol = args.get("symbol")
         if symbol and symbol not in ctx.allowed_symbols:
-            raise ValueError("标的不在本次研究范围内，请先搜索确认或询问用户")
+            scope = "、".join(sorted(ctx.allowed_symbols)) or "尚未确认"
+            raise ValueError(
+                f"标的{symbol}不在本次研究范围内；当前范围：{scope}。请按当前范围查询或询问用户"
+            )
         fingerprint = name + json.dumps(args, sort_keys=True, ensure_ascii=False)
         cached = ctx.tool_cache.get(fingerprint)
         if cached is not None:
             result = {**cached, "cached": True}
         else:
-            timeout = 14 if name == "analyze_technical" else 6
+            timeout = 14 if name == "analyze_technical" else MARKET_QUERY_SECONDS
             result = await asyncio.wait_for(
                 dispatch(name, args, ctx, call_id), min(timeout, ctx.remaining() - 30)
             )

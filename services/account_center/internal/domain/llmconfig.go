@@ -7,10 +7,11 @@ var ErrNoLLMConfig = errors.New("未配置模型：请在设置中填写 API Key
 
 // LLMConfigRow 是一行配置（用户或系统）读出的原始值。空字符串表示未设置。
 type LLMConfigRow struct {
-	BaseURL   string
-	APIKey    []byte // 已解密的明文；未设置时为空
-	ModelMain string
-	ModelFast string
+	BaseURL     string
+	APIKey      []byte // 已解密的明文；未设置时为空
+	APIProtocol string
+	ModelMain   string
+	ModelFast   string
 }
 
 // Source 标明生效配置来自哪里。
@@ -23,11 +24,12 @@ const (
 
 // Effective 是合并后的生效配置。
 type Effective struct {
-	BaseURL   string
-	APIKey    string
-	ModelMain string
-	ModelFast string
-	Source    Source
+	BaseURL     string
+	APIKey      string
+	APIProtocol string
+	ModelMain   string
+	ModelFast   string
+	Source      Source
 }
 
 // MergeEffective 按整组覆盖规则合并：
@@ -40,11 +42,12 @@ type Effective struct {
 func MergeEffective(user, system *LLMConfigRow) (Effective, error) {
 	if user != nil && len(user.APIKey) > 0 {
 		eff := Effective{
-			BaseURL:   user.BaseURL,
-			APIKey:    string(user.APIKey),
-			ModelMain: user.ModelMain,
-			ModelFast: user.ModelFast,
-			Source:    SourceUser,
+			BaseURL:     user.BaseURL,
+			APIKey:      string(user.APIKey),
+			APIProtocol: user.APIProtocol,
+			ModelMain:   user.ModelMain,
+			ModelFast:   user.ModelFast,
+			Source:      SourceUser,
 		}
 		if system != nil {
 			if eff.ModelMain == "" {
@@ -59,11 +62,12 @@ func MergeEffective(user, system *LLMConfigRow) (Effective, error) {
 
 	if system != nil && len(system.APIKey) > 0 {
 		return Effective{
-			BaseURL:   system.BaseURL,
-			APIKey:    string(system.APIKey),
-			ModelMain: system.ModelMain,
-			ModelFast: system.ModelFast,
-			Source:    SourceSystem,
+			BaseURL:     system.BaseURL,
+			APIKey:      string(system.APIKey),
+			APIProtocol: system.APIProtocol,
+			ModelMain:   system.ModelMain,
+			ModelFast:   system.ModelFast,
+			Source:      SourceSystem,
 		}, nil
 	}
 

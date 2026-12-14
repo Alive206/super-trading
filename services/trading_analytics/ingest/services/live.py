@@ -12,6 +12,7 @@ from ingest.datasource import live, public_live
 from ingest.datasource.errors import SourceError
 from ingest.datasource.fetch import call_with_retry
 from ingest.timeutil import TZ
+from shared.timeouts import MARKET_SOURCE_SECONDS
 
 T = TypeVar("T")
 _cache: OrderedDict[str, tuple[float, object]] = OrderedDict()
@@ -29,7 +30,9 @@ async def _select(scope: str, providers: list[tuple[str, Callable[[], T]]]) -> t
         if _cooldowns.get(key, 0) > time.monotonic():
             continue
         try:
-            value = await call_with_retry(fetch, timeout=3, retries=0, label=name)
+            value = await call_with_retry(
+                fetch, timeout=MARKET_SOURCE_SECONDS, retries=0, label=name
+            )
             if not value:
                 raise SourceError("empty market response")
             return value, name
@@ -55,11 +58,15 @@ async def _cached(
 
     async def load() -> T:
         try:
-            value = (
-                await async_fetch()
-                if async_fetch is not None
-                else await call_with_retry(fetch, timeout=8, retries=1, label=key)
-            )
+            try:
+                async with asyncio.timeout(MARKET_SOURCE_SECONDS):
+                    value = (
+                        await async_fetch()
+                        if async_fetch is not None
+                        else await call_with_retry(fetch, retries=1, label=key)
+                    )
+            except TimeoutError as exc:
+                raise SourceError("market data query timed out") from exc
             _cache[key] = (time.monotonic() + ttl, value)
             _cache.move_to_end(key)
             while len(_cache) > _MAX_ENTRIES:

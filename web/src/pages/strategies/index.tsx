@@ -5,8 +5,9 @@ import { errorMessage } from '@/api';
 import { Button } from '@/components/ui/button';
 import { AppDialog } from '@/components/common/AppDialog';
 import { cn } from '@/lib/utils';
+import { createClientId } from '@/lib/client-id';
 import { StrategyEditor } from './components/StrategyEditor';
-import { listStrategies, getStrategy, listExecutions, startStrategy, updateStrategy, formatTime, statusText } from './lib';
+import { listStrategies, getStrategy, listExecutions, startStrategy, updateStrategy, formatTime, statusText, universeText } from './lib';
 import type { Strategy, StrategyExecution } from './type';
 
 export default function StrategiesPage() {
@@ -42,7 +43,7 @@ export default function StrategiesPage() {
     if (!selected || busy) return;
     setBusy(true); setError('');
     try {
-      if (kind === 'run') await startStrategy(selected.id, crypto.randomUUID());
+      if (kind === 'run') await startStrategy(selected.id, createClientId());
       else await updateStrategy(selected.id, {expectedVersion: selected.version, status: kind === 'archive' ? 'archived' : selected.status === 'enabled' ? 'paused' : 'enabled'});
       refresh(n => n + 1); setArchive(false);
     } catch (err) {setError(errorMessage(err));} finally {setBusy(false);}
@@ -54,29 +55,33 @@ export default function StrategiesPage() {
     {error && <p className="error px-6 pt-3" role="alert">{error}</p>}
     <div className="strategy-layout min-h-0 flex flex-1">
       <aside className={cn('strategy-list border-r border-border overflow-y-auto', id && 'strategy-list-with-detail')} aria-label="策略列表">
+        <div className="strategy-list-heading"><strong>策略列表</strong><span>{total} 项</span></div>
         {items.map(item => <Link key={item.id} to={`/strategies/${item.id}`} className={cn('strategy-list-item', Number(id) === item.id && 'selected')}>
           <div className="flex justify-between gap-2"><strong>{item.name}</strong><span className="text-xs text-muted-foreground">{statusText[item.status]}</span></div>
           <p className="mt-2 mb-0 text-xs text-muted-foreground">{item.schedule_time} · {item.trading_days_only ? '交易日' : '每天'}</p>
-          <p className="mt-2 mb-0 truncate text-xs text-muted-foreground">{item.definition.universe.type === 'watchlist' ? '本人自选股' : item.definition.universe.symbols.join('、')}</p>
+          <p className="mt-2 mb-0 truncate text-xs text-muted-foreground">{universeText(item.definition)}</p>
         </Link>)}
         {!items.length && <p className="p-5 text-muted-foreground">{loading ? '加载中…' : '暂无策略'}</p>}
         {total > 20 && <div className="flex justify-between p-3"><Button variant="ghost" size="sm" disabled={page <= 1} onClick={() => setPage(p => p - 1)}>上一页</Button><Button variant="ghost" size="sm" disabled={page * 20 >= total} onClick={() => setPage(p => p + 1)}>下一页</Button></div>}
       </aside>
-      <section className="min-w-0 flex-1 overflow-y-auto">
+      <section className="strategy-detail-scroll min-w-0 flex-1 overflow-y-auto">
         {selected ? <>
-          <div className="feature-section border-b border-border">
-            <div className="flex flex-wrap items-center justify-between gap-4"><h2 className="mb-0">{selected.name}</h2><div className="flex flex-wrap gap-2">
+          <div className="strategy-detail-content">
+          <section className="strategy-detail-card strategy-overview">
+            <div className="flex flex-wrap items-start justify-between gap-4"><div className="min-w-0"><h2 className="mb-2">{selected.name}</h2><p className="strategy-run-meta">{selected.trading_days_only ? '交易日' : '每天'} {selected.schedule_time} · 北京时间 · 站内{selected.email_enabled ? ' / 邮件' : ''}</p></div><div className="flex flex-wrap gap-2">
               <Button size="sm" variant="outline" disabled={busy || selected.status === 'archived'} onClick={() => void action('toggle')}>{selected.status === 'enabled' ? <Pause size={13}/> : <Play size={13}/>}{selected.status === 'enabled' ? '暂停' : '启用'}</Button>
               <Button size="sm" disabled={busy || selected.status === 'archived'} onClick={() => void action('run')}>立即执行</Button>
               {selected.status !== 'archived' && <Button size="sm" variant="ghost" asChild><Link to={`/strategies/${selected.id}?edit=true`}><Pencil size={13}/>编辑</Link></Button>}
               <Button size="sm" variant="ghost" disabled={busy || selected.status === 'archived'} onClick={() => setArchive(true)} aria-label="归档策略"><Archive size={13}/></Button>
             </div></div>
-            <p className="mt-3 mb-0 text-xs text-muted-foreground">{statusText[selected.status]} · 版本 {selected.version} · {selected.trading_days_only ? '交易日' : '每天'} {selected.schedule_time}（北京时间） · 站内{selected.email_enabled ? ' / 邮件' : ''}</p>
-            <p className="mt-2 mb-0 text-xs text-muted-foreground">下次执行：{formatTime(selected.next_run_at)}</p>
-          </div>
-          <div className="feature-section border-b border-border"><h3>规则</h3><p>{selected.explanation}</p><p className="text-xs text-muted-foreground">{selected.definition.universe.type === 'watchlist' ? '每次运行读取本人自选股' : selected.definition.universe.symbols.join('、')} · 日线 · 前复权</p><details><summary className="cursor-pointer text-xs text-muted-foreground">查看原始描述</summary><p className="mt-3 whitespace-pre-wrap">{selected.prompt}</p></details></div>
-          <div className="feature-section"><h3>运行记录</h3>{runs.length ? <div className="overflow-x-auto"><table className="feature-table"><thead><tr><th>计划时间</th><th>版本</th><th>结果</th><th>邮件</th><th/></tr></thead><tbody>{runs.map(run => <tr key={run.id}><td>{formatTime(run.scheduled_for)}</td><td>{run.version}</td><td>{run.result?.summary ?? statusText[run.status] ?? run.status}</td><td>{run.delivery_status ? statusText[run.delivery_status] : '—'}</td><td><Link className="underline" to={`/strategies/${selected.id}/runs/${run.id}`}>查看</Link></td></tr>)}</tbody></table></div> : <p className="text-muted-foreground">暂无运行记录</p>}
+            <div className="strategy-overview-meta"><span className={cn('strategy-state', `is-${selected.status}`)}>{statusText[selected.status]}</span><span>版本 {selected.version}</span><span>下次执行 {formatTime(selected.next_run_at)}</span></div>
+          </section>
+          <section className="strategy-detail-card"><div className="strategy-card-heading"><div><h3>规则</h3><p>{universeText(selected.definition)} · 日线 · {selected.definition.adjust === 'raw' ? '不复权' : '前复权'}</p></div></div><p className="strategy-explanation">{selected.explanation}</p>
+            {!!selected.definition.assumptions?.length && <details className="strategy-disclosure"><summary>采用的默认参数</summary><ul className="strategy-assumptions">{selected.definition.assumptions.map((item, i) => <li key={i}>{item}</li>)}</ul></details>}
+            <details className="strategy-disclosure"><summary>查看原始描述</summary><p className="mt-3 whitespace-pre-wrap">{selected.prompt}</p></details></section>
+          <section className="strategy-detail-card"><div className="strategy-card-heading"><h3>运行记录</h3><span>{runs.length ? `${runs.length} 条` : '最近记录'}</span></div>{runs.length ? <div className="overflow-x-auto"><table className="feature-table"><thead><tr><th>计划时间</th><th>版本</th><th>结果</th><th>邮件</th><th/></tr></thead><tbody>{runs.map(run => <tr key={run.id}><td>{formatTime(run.scheduled_for)}</td><td>{run.version}</td><td>{run.result?.summary ?? statusText[run.status] ?? run.status}</td><td>{run.delivery_status ? statusText[run.delivery_status] : '—'}</td><td><Link className="underline" to={`/strategies/${selected.id}/runs/${run.id}`}>查看</Link></td></tr>)}</tbody></table></div> : <div className="strategy-runs-empty">暂无运行记录</div>}
             <div className="mt-4 flex gap-2"><Button variant="ghost" size="sm" disabled={runPage === 1} onClick={() => setRunPage(p => p - 1)}>上一页</Button><Button variant="ghost" size="sm" disabled={runs.length < 20} onClick={() => setRunPage(p => p + 1)}>下一页</Button></div>
+          </section>
           </div>
         </> : <div className="feature-empty">{loading ? '加载中…' : '选择策略查看规则和运行记录'}</div>}
       </section>

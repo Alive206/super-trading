@@ -5,6 +5,7 @@ import type {
   OverlayMode,
   OverlayEvent,
 } from "klinecharts";
+import { createClientId } from '../../../lib/client-id.ts';
 import {
   defaultDrawingStyle,
   tools,
@@ -249,7 +250,7 @@ export class DrawingController {
     }
     if (this.snapshot.hidden) this.toggleHidden();
     this.text = text;
-    const id = crypto.randomUUID();
+    const id = createClientId();
     this.pendingId = id;
     this.emit({ activeTool: tool, selectedId: null });
     const result = this.chart.createOverlay({

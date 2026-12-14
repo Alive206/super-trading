@@ -17,9 +17,12 @@ import ipaddress
 import socket
 from collections.abc import Callable
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
 
+from langchain_anthropic import ChatAnthropic
+from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_openai import ChatOpenAI
+from pydantic import SecretStr
 
 from agent.clients.user import LLMConfig
 
@@ -83,7 +86,7 @@ def check_base_url(url: str, resolve: Resolver = socket.getaddrinfo) -> None:
 
 def build_chat_model(
     config: LLMConfig, model: str, *, resolve: Resolver = socket.getaddrinfo
-) -> ChatOpenAI:
+) -> Any:
     """Build a chat model from the effective config. The API key stays inside the model object.
 
     The key is never written into graph state, config or logs.
@@ -91,9 +94,49 @@ def build_chat_model(
     check_base_url(config.base_url, resolve=resolve)
     if not model:
         raise ValueError("model name is empty")
+    parts = urlsplit(config.base_url)
+    protocol_base = config.base_url
+    if config.api_protocol == "anthropic-messages":
+        path = parts.path.rstrip("/").removesuffix("/v1")
+        protocol_base = urlunsplit((parts.scheme, parts.netloc, path, "", ""))
+    elif config.api_protocol == "gemini-api":
+        path = parts.path.rstrip("/").removesuffix("/v1beta")
+        protocol_base = urlunsplit((parts.scheme, parts.netloc, path, "", ""))
+    if config.api_protocol == "openai-chat-completions":
+        return ChatOpenAI(
+            model=model,
+            api_key=SecretStr(config.api_key),
+            base_url=config.base_url,
+            timeout=LLM_REQUEST_TIMEOUT_SECONDS,
+            max_retries=LLM_SDK_RETRIES,
+            max_completion_tokens=4096,
+            use_responses_api=False,
+        )
+    if config.api_protocol == "anthropic-messages":
+        return ChatAnthropic(
+            model_name=model,
+            api_key=SecretStr(config.api_key),
+            base_url=protocol_base,
+            timeout=LLM_REQUEST_TIMEOUT_SECONDS,
+            max_retries=LLM_SDK_RETRIES,
+            max_tokens_to_sample=4096,
+            stop=None,
+        )
+    if config.api_protocol == "gemini-api":
+        return ChatGoogleGenerativeAI(
+            model=model,
+            google_api_key=config.api_key,
+            base_url=protocol_base,
+            timeout=LLM_REQUEST_TIMEOUT_SECONDS,
+            max_retries=LLM_SDK_RETRIES,
+            max_output_tokens=4096,
+            include_thoughts=False,
+        )
+    if config.api_protocol != "openai-responses":
+        raise ValueError(f"不支持的 API 协议：{config.api_protocol}")
     return ChatOpenAI(
         model=model,
-        api_key=config.api_key,  # type: ignore[arg-type]
+        api_key=SecretStr(config.api_key),
         base_url=config.base_url,
         timeout=LLM_REQUEST_TIMEOUT_SECONDS,
         max_retries=LLM_SDK_RETRIES,

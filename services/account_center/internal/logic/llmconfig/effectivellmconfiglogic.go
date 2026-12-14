@@ -37,12 +37,12 @@ func NewEffectiveLLMConfigLogic(ctx context.Context, svcCtx *svc.ServiceContext)
 // EffectiveLLMConfig 返回用户生效的模型配置，明文 Key 仅供内网 agent 使用。
 // 响应不写入日志，handler 不缓存，gateway 不转发此接口。
 func (l *EffectiveLLMConfigLogic) EffectiveLLMConfig(req *types.EffectiveLLMConfigReq) (*types.EffectiveLLMConfigResp, error) {
-	user, err := l.loadRow(`SELECT base_url, api_key_cipher, model_main, model_fast
+	user, err := l.loadRow(`SELECT base_url, api_key_cipher, model_main, model_fast, api_protocol
 		FROM account_llm_config_user WHERE user_id = $1`, req.UserId)
 	if err != nil {
 		return nil, err
 	}
-	system, err := l.loadRow(`SELECT base_url, api_key_cipher, model_main, model_fast
+	system, err := l.loadRow(`SELECT base_url, api_key_cipher, model_main, model_fast, 'openai-responses'
 		FROM account_llm_config_system WHERE id = 1`)
 	if err != nil {
 		return nil, err
@@ -57,21 +57,22 @@ func (l *EffectiveLLMConfigLogic) EffectiveLLMConfig(req *types.EffectiveLLMConf
 	}
 
 	return &types.EffectiveLLMConfigResp{
-		BaseUrl:   eff.BaseURL,
-		ApiKey:    eff.APIKey,
-		ModelMain: eff.ModelMain,
-		ModelFast: eff.ModelFast,
-		Source:    string(eff.Source),
+		BaseUrl:     eff.BaseURL,
+		ApiKey:      eff.APIKey,
+		ApiProtocol: protocol(eff.APIProtocol),
+		ModelMain:   eff.ModelMain,
+		ModelFast:   eff.ModelFast,
+		Source:      string(eff.Source),
 	}, nil
 }
 
 // loadRow 读取一行配置并解密 Key。没有行时返回 nil，不是错误。
 func (l *EffectiveLLMConfigLogic) loadRow(query string, args ...any) (*domain.LLMConfigRow, error) {
 	var (
-		baseURL, modelMain, modelFast *string
-		cipher                        []byte
+		baseURL, modelMain, modelFast, apiProtocol *string
+		cipher                                     []byte
 	)
-	err := l.svcCtx.DB.QueryRow(l.ctx, query, args...).Scan(&baseURL, &cipher, &modelMain, &modelFast)
+	err := l.svcCtx.DB.QueryRow(l.ctx, query, args...).Scan(&baseURL, &cipher, &modelMain, &modelFast, &apiProtocol)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -80,9 +81,10 @@ func (l *EffectiveLLMConfigLogic) loadRow(query string, args ...any) (*domain.LL
 	}
 
 	row := &domain.LLMConfigRow{
-		BaseURL:   deref(baseURL),
-		ModelMain: deref(modelMain),
-		ModelFast: deref(modelFast),
+		BaseURL:     deref(baseURL),
+		APIProtocol: protocol(deref(apiProtocol)),
+		ModelMain:   deref(modelMain),
+		ModelFast:   deref(modelFast),
 	}
 	if len(cipher) > 0 {
 		plain, err := domain.Decrypt(l.svcCtx.ConfigKey, cipher)

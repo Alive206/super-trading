@@ -13,11 +13,12 @@ type EffectiveLLMConfigReq struct {
 }
 
 type EffectiveLLMConfigResp struct {
-	BaseUrl   string `json:"baseUrl"`
-	ApiKey    string `json:"apiKey"`
-	ModelMain string `json:"modelMain"`
-	ModelFast string `json:"modelFast"`
-	Source    string `json:"source"`
+	BaseUrl     string `json:"baseUrl"`
+	ApiKey      string `json:"apiKey"`
+	ApiProtocol string `json:"apiProtocol"`
+	ModelMain   string `json:"modelMain"`
+	ModelFast   string `json:"modelFast"`
+	Source      string `json:"source"`
 }
 
 type EmailActionResp struct {
@@ -33,12 +34,15 @@ type GetUserLLMConfigReq struct {
 }
 
 type GetUserLLMConfigResp struct {
-	HasKey      bool   `json:"hasKey"`
-	BaseUrl     string `json:"baseUrl"`
-	ApiKeyLast4 string `json:"apiKeyLast4"`
-	ModelMain   string `json:"modelMain"`
-	ModelFast   string `json:"modelFast"`
-	UpdatedAt   string `json:"updatedAt"`
+	HasKey      bool                `json:"hasKey"`
+	DisplayName string              `json:"displayName"`
+	BaseUrl     string              `json:"baseUrl"`
+	ApiKeyLast4 string              `json:"apiKeyLast4"`
+	ApiProtocol string              `json:"apiProtocol"`
+	ModelMain   string              `json:"modelMain"`
+	ModelFast   string              `json:"modelFast"`
+	Models      []ModelCatalogEntry `json:"models"`
+	UpdatedAt   string              `json:"updatedAt"`
 }
 
 type GetUserReq struct {
@@ -48,6 +52,11 @@ type GetUserReq struct {
 type GetUserResp struct {
 	UserId   int64  `json:"userId"`
 	Username string `json:"username"`
+}
+
+type ModelCatalogEntry struct {
+	Name  string `json:"name"`
+	Model string `json:"model"`
 }
 
 type ProfileReq struct {
@@ -123,19 +132,25 @@ type SetEmailReq struct {
 }
 
 type SetUserLLMConfigReq struct {
-	UserId    int64  `header:"X-User-Id"`
-	BaseUrl   string `json:"baseUrl"`
-	ApiKey    string `json:"apiKey"`
-	ModelMain string `json:"modelMain,optional"`
-	ModelFast string `json:"modelFast,optional"`
+	UserId      int64               `header:"X-User-Id"`
+	DisplayName string              `json:"displayName,optional"`
+	BaseUrl     string              `json:"baseUrl"`
+	ApiKey      string              `json:"apiKey"`
+	ApiProtocol string              `json:"apiProtocol,optional"`
+	ModelMain   string              `json:"modelMain,optional"`
+	ModelFast   string              `json:"modelFast,optional"`
+	Models      []ModelCatalogEntry `json:"models,optional"`
 }
 
 type SetUserLLMConfigResp struct {
-	BaseUrl     string `json:"baseUrl"`
-	ApiKeyLast4 string `json:"apiKeyLast4"`
-	ModelMain   string `json:"modelMain"`
-	ModelFast   string `json:"modelFast"`
-	UpdatedAt   string `json:"updatedAt"`
+	DisplayName string              `json:"displayName"`
+	BaseUrl     string              `json:"baseUrl"`
+	ApiKeyLast4 string              `json:"apiKeyLast4"`
+	ApiProtocol string              `json:"apiProtocol"`
+	ModelMain   string              `json:"modelMain"`
+	ModelFast   string              `json:"modelFast"`
+	Models      []ModelCatalogEntry `json:"models"`
+	UpdatedAt   string              `json:"updatedAt"`
 }
 
 type UpdateWatchReq struct {

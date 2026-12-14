@@ -29,6 +29,7 @@ class LLMConfig:
     model_main: str
     model_fast: str
     source: str
+    api_protocol: str = "openai-responses"
 
 
 def _required(data: Any, key: str) -> str:
@@ -68,6 +69,7 @@ class UserClient:
         return LLMConfig(
             base_url=_required(data, "baseUrl"),
             api_key=_required(data, "apiKey"),
+            api_protocol=data.get("apiProtocol", "openai-responses"),
             model_main=_required(data, "modelMain"),
             model_fast=_required(data, "modelFast"),
             source=_required(data, "source"),

@@ -125,9 +125,9 @@ http:
       service: ingest
       middlewares: [strip-identity, internal-secret, forward-auth, to-internal]
 
-    # 智能分析会话与运行。只放行会话、运行及 SSE 事件流。healthz 不对浏览器开放。
+    # 智能分析会话、运行及已配置模型目录查询。healthz 不对浏览器开放。
     agent:
-      rule: 'Path(`/v1/agent/conversations`) || PathRegexp(`^/v1/agent/conversations/[0-9]+(/messages)?$`) || PathRegexp(`^/v1/agent/runs/[0-9]+(/events|/charts/chart-[A-Za-z0-9-]+/result)?$`)'
+      rule: 'Path(`/v1/agent/models`) || Path(`/v1/agent/conversations`) || PathRegexp(`^/v1/agent/conversations/[0-9]+(/messages)?$`) || PathRegexp(`^/v1/agent/runs/[0-9]+(/events|/charts/chart-[A-Za-z0-9-]+/result)?$`)'
       entryPoints: [web]
       service: agent
       middlewares: [strip-identity, internal-secret, forward-auth, to-internal]

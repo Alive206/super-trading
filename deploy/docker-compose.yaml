@@ -36,6 +36,25 @@ services:
     volumes:
       - etcddata:/etcd-data
 
+  etcdkeeper:
+    image: evildecay/etcdkeeper@sha256:685e4ab44f6762759dd7f0de8837956386d9262ed08f4eab1ee8570faddb8031
+    restart: unless-stopped
+    profiles: ["tools"]
+    depends_on:
+      - etcd
+    # 默认连接当前 etcd，同时迁移浏览器保存的旧 localhost 地址。
+    entrypoint: ["sh", "-c"]
+    command:
+      - >-
+        sed -i
+        -e 's/127.0.0.1:2379/etcd:2379/g'
+        -e "s#if(typeof(etcdBase) === 'undefined')#if(typeof(etcdBase) === 'undefined' || ['127.0.0.1:2379', 'localhost:2379', 'http://127.0.0.1:2379', 'http://localhost:2379'].indexOf(etcdBase) !== -1)#"
+        -e "s#etcdBase = 'etcd:2379';#etcdBase = 'etcd:2379'; Cookies.set('etcd-endpoint', etcdBase, {expires: 30});#"
+        assets/etcdkeeper/index.html
+        && exec ./etcdkeeper.bin -h 0.0.0.0 -p 8080
+    ports:
+      - "127.0.0.1:8081:8080"
+
   traefik:
     image: traefik:v3.5
     restart: unless-stopped

@@ -8,7 +8,7 @@ from datetime import date
 import pytest
 
 from ingest.datasource import akshare_src
-from ingest.datasource.errors import SourceDisabledError, SourceError
+from ingest.datasource.errors import SourceDisabledError, SourceError, SourceRateLimitedError
 from ingest.datasource.fetch import call_with_retry
 from ingest.datasource.tushare_src import TushareSource
 
@@ -38,6 +38,17 @@ def test_tushare_disabled_without_token() -> None:
         source.bars("600519.SH", "day", date(2024, 1, 1), date(2024, 1, 31))
 
 
+def test_tushare_rate_limit_is_distinguished_from_provider_failure() -> None:
+    class RateLimitedClient:
+        def daily(self, **params: str) -> None:
+            raise RuntimeError("接口频率超限")
+
+    source = TushareSource("test-token")
+    source._pro = RateLimitedClient()
+    with pytest.raises(SourceRateLimitedError):
+        source.bars("600519.SH", "day", date(2024, 1, 1), date(2024, 1, 31))
+
+
 async def test_call_with_retry_retries_then_raises_source_error() -> None:
     calls = 0
 
@@ -47,7 +58,7 @@ async def test_call_with_retry_retries_then_raises_source_error() -> None:
         raise SourceError("boom")
 
     with pytest.raises(SourceError):
-        await call_with_retry(flaky, timeout=1.0, retries=2, label="flaky")
+        await call_with_retry(flaky, timeout=5.0, retries=2, label="flaky")
     assert calls == 3
 
 
@@ -61,6 +72,19 @@ async def test_call_with_retry_does_not_retry_disabled_source() -> None:
 
     with pytest.raises(SourceDisabledError):
         await call_with_retry(disabled, timeout=1.0, retries=2)
+    assert calls == 1
+
+
+async def test_call_with_retry_does_not_retry_rate_limited_source() -> None:
+    calls = 0
+
+    def limited() -> int:
+        nonlocal calls
+        calls += 1
+        raise SourceRateLimitedError("limited")
+
+    with pytest.raises(SourceRateLimitedError):
+        await call_with_retry(limited, timeout=1.0, retries=2)
     assert calls == 1
 
 

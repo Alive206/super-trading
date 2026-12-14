@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { BaseEditor, Descendant } from "slate";
 import { createEditor, Editor, Transforms } from "slate";
 import { Slate, Editable, ReactEditor, useSlateStatic } from "slate-react";
@@ -9,6 +9,8 @@ import type { HistoryEditor } from "slate-history";
 import { Hash, X, Send } from "lucide-react";
 import { IconButton } from "@/components/common/IconButton";
 import type { StockItem } from "@/api";
+import { AppSelect } from "@/components/common/AppSelect";
+import type { SelectOption } from "@/components/common/AppSelect";
 import { parseStockReference, serializeMessage, STOCK_MIME } from "../lib/stock-reference";
 
 type Paragraph = { type: "paragraph"; children: (MessageText | StockElement)[] };
@@ -41,10 +43,15 @@ function StockToken({ attributes, children, element }: RenderElementProps) {
   );
 }
 
-export function MessageEditor({ stock, disabled, onSend }: {
+export function MessageEditor({ stock, disabled, onSend, reference, onReferenceApplied, model, modelOptions, onModelChange }: {
   stock: StockItem | null;
   disabled: boolean;
-  onSend: (text: string, symbols: string[]) => Promise<boolean>;
+  onSend: (text: string, symbols: string[], model: string) => Promise<boolean>;
+  reference: StockItem | null;
+  onReferenceApplied: () => void;
+  model: string;
+  modelOptions: SelectOption<string>[];
+  onModelChange: (model: string) => void;
 }) {
   const editor = useMemo(() => {
     const instance = withHistory(withReact(createEditor()));
@@ -62,6 +69,13 @@ export function MessageEditor({ stock, disabled, onSend }: {
   const [error, setError] = useState("");
   const [dragging, setDragging] = useState(false);
   const sending = useRef(false);
+  useEffect(() => {
+    if (!reference || disabled) return;
+    Transforms.select(editor, Editor.end(editor, []));
+    insertStock(editor, reference);
+    ReactEditor.focus(editor);
+    onReferenceApplied();
+  }, [reference, disabled, editor, onReferenceApplied]);
   const message = serializeMessage(value);
   async function send() {
     if (disabled || sending.current || !message.text) return;
@@ -70,7 +84,7 @@ export function MessageEditor({ stock, disabled, onSend }: {
     }
     sending.current = true;
     try {
-      if (await onSend(message.text, message.symbols)) {
+      if (await onSend(message.text, message.symbols, model)) {
         Editor.withoutNormalizing(editor, () => {
           for (let i = editor.children.length - 1; i >= 0; i--) Transforms.removeNodes(editor, { at: [i] });
           Transforms.insertNodes(editor, empty(), { at: [0] });
@@ -123,6 +137,8 @@ export function MessageEditor({ stock, disabled, onSend }: {
             if (!editor.selection) Transforms.select(editor, Editor.end(editor, []));
             insertStock(editor, stock);
           }}><Hash size={16} /></IconButton>
+        {modelOptions.length > 0 && <AppSelect value={model} onChange={onModelChange} options={modelOptions}
+          label="选择聊天模型" className="composer-model-select" disabled={disabled} />}
         <span className="ml-auto" />
         <IconButton label="发送消息" type="submit" disabled={disabled || !message.text}>
           <Send size={16} />
@@ -133,7 +149,8 @@ export function MessageEditor({ stock, disabled, onSend }: {
 }
 
 function insertStock(editor: Editor, stock: { symbol: string; name: string }) {
-  if (serializeMessage(editor.children).symbols.length >= 5) return;
+  const symbols = serializeMessage(editor.children).symbols;
+  if (symbols.includes(stock.symbol) || symbols.length >= 5) return;
   if (!editor.selection) Transforms.select(editor, Editor.end(editor, []));
   const element: StockElement = { type: "stock", symbol: stock.symbol, name: stock.name, children: [{ text: "" }] };
   Transforms.insertNodes(editor, element);

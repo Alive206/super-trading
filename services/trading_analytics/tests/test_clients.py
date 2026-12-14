@@ -41,8 +41,37 @@ async def test_explicit_source_rate_limit_is_not_retried() -> None:
         await client.aclose()
 
 
-def _client(handler: httpx.MockTransport, addrs: list[str] | None = None,
-            retries: int = 2) -> ServiceClient:
+async def test_structured_read_post_passes_headers_and_never_retries() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        assert request.method == "POST"
+        assert request.headers["x-request-id"] == "screen-test"
+        assert request.headers["x-internal-secret"] == "isolated-secret"
+        return httpx.Response(503, json={"code": 50300, "msg": "unavailable"})
+
+    client = ServiceClient(
+        "ingest",
+        FixedSource(["127.0.0.1:8101"]),
+        internal_secret="isolated-secret",
+        transport=httpx.MockTransport(handler),
+    )
+    try:
+        with pytest.raises(UpstreamError):
+            await client.post(
+                "/internal/market/screen",
+                body={"definition": {}},
+                headers={"X-Request-Id": "screen-test"},
+            )
+        assert len(seen) == 1
+    finally:
+        await client.aclose()
+
+
+def _client(
+    handler: httpx.MockTransport, addrs: list[str] | None = None, retries: int = 2
+) -> ServiceClient:
     return ServiceClient(
         "account_center",
         FixedSource(addrs or ["10.0.0.1:8881"]),
@@ -136,8 +165,12 @@ async def test_transport_error_is_retried() -> None:
 
 
 async def test_no_healthy_instance_is_unavailable_without_network() -> None:
-    svc = ServiceClient("account_center", FixedSource([]), backoff=0,
-                        transport=httpx.MockTransport(lambda r: _ok({})))
+    svc = ServiceClient(
+        "account_center",
+        FixedSource([]),
+        backoff=0,
+        transport=httpx.MockTransport(lambda r: _ok({})),
+    )
     with pytest.raises(UpstreamUnavailable, match="no healthy instance"):
         await UserClient(svc).watchlist(1, "")
     await svc.aclose()
@@ -155,13 +188,15 @@ async def test_effective_config_409_maps_to_no_config() -> None:
 
 async def test_effective_config_parses_contract_fields() -> None:
     def handler(_: httpx.Request) -> httpx.Response:
-        return _ok({
-            "baseUrl": "https://api.example.com/v1",
-            "apiKey": "sk-test",
-            "modelMain": "m1",
-            "modelFast": "m2",
-            "source": "user",
-        })
+        return _ok(
+            {
+                "baseUrl": "https://api.example.com/v1",
+                "apiKey": "sk-test",
+                "modelMain": "m1",
+                "modelFast": "m2",
+                "source": "user",
+            }
+        )
 
     svc = _client(httpx.MockTransport(handler))
     cfg = await UserClient(svc).effective_llm_config(1, "")
@@ -175,6 +210,11 @@ async def test_api_key_is_not_in_repr() -> None:
     # A key that leaks into repr would reach logs and tracebacks.
     from agent.clients.user import LLMConfig
 
-    cfg = LLMConfig(base_url="https://x", api_key="sk-SECRET-VALUE", model_main="m",
-                    model_fast="f", source="user")
+    cfg = LLMConfig(
+        base_url="https://x",
+        api_key="sk-SECRET-VALUE",
+        model_main="m",
+        model_fast="f",
+        source="user",
+    )
     assert "sk-SECRET-VALUE" not in repr(cfg)

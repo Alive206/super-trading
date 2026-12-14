@@ -12,10 +12,11 @@ from pydantic import BaseModel, Field
 
 from agent.clients.user import UserClient
 from agent.store import strategies as store
-from agent.strategies.rules import Definition, describe, next_due
+from agent.strategies.rules import Definition, next_due
 from shared.db import Connectable
 from shared.http import AppError, ok
 from shared.settings import settings
+from shared.strategy_rules import describe_definition
 
 Identity = Annotated[str | None, Header(alias="X-User-Id")]
 RequestID = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")]
@@ -64,7 +65,7 @@ def strategy_view(row: dict[str, Any]) -> dict[str, Any]:
     definition = row.get("definition")
     return {
         **row,
-        "explanation": describe(Definition.model_validate(definition).condition)
+        "explanation": describe_definition(Definition.model_validate(definition))
         if definition
         else "",
     }

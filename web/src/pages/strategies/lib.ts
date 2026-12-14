@@ -1,5 +1,11 @@
 import { request } from '@/api';
 import type { Notice, Strategy, StrategyDraft, StrategyExecution } from './type';
+import type { StrategyDefinition } from './type';
+
+export function universeText(definition: StrategyDefinition): string {
+  return definition.universe.type === 'market' ? '全市场筛选'
+    : definition.universe.type === 'watchlist' ? '本人自选股' : definition.universe.symbols.join('、');
+}
 
 export const listStrategies = (page = 1) => request<{items: Strategy[]; total: number; mailAvailable: boolean}>('GET', `/agent/strategies?page=${page}`);
 export const getStrategy = (id: number) => request<Strategy>('GET', `/agent/strategies/${id}`);

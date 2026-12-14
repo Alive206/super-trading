@@ -9,7 +9,7 @@ from typing import Any
 import httpx
 from fastapi import APIRouter, FastAPI, Request
 
-from ingest.routers import calendar, insights, stocks, workspace
+from ingest.routers import calendar, insights, screening, stocks, workspace
 from ingest.routers import news as news_router
 from ingest.routers.deps import get_jobs
 from ingest.scheduler.clock import run_schedule
@@ -21,6 +21,7 @@ from shared.http import AppError, install_handlers, ok
 from shared.internal_auth import install_internal_auth
 from shared.registry import EtcdRegistrar
 from shared.settings import settings
+from shared.timeouts import MARKET_SOURCE_SECONDS
 
 log = logging.getLogger(__name__)
 
@@ -33,7 +34,8 @@ jobs_router = APIRouter(prefix="/internal/jobs")
 
 @health.get("/healthz")
 async def healthz() -> dict[str, Any]:
-    return ok({"status": "up"})
+    return ok({"status": "up", "marketSourceTimeoutSeconds": MARKET_SOURCE_SECONDS,
+               "strategyScreening": True})
 
 
 @jobs_router.get("")
@@ -47,6 +49,17 @@ async def start_backfill(request: Request) -> dict[str, Any]:
     if not started:
         raise AppError(409, CODE_CONFLICT, "回填任务正在运行")
     return ok({"started": True})
+
+
+@jobs_router.post("/backfill/ensure")
+async def ensure_backfill(request: Request) -> dict[str, Any]:
+    """Start the shared full market warmup unless one is already running."""
+    jobs = get_jobs(request)
+    running = jobs.running()
+    if "daily" in running:
+        return ok({"started": False, "running": False, "dailySyncRunning": True})
+    started = jobs.start("backfill")
+    return ok({"started": started, "running": True})
 
 
 @jobs_router.post("/daily")
@@ -97,6 +110,7 @@ def create_app() -> FastAPI:
     app.include_router(health)
     app.include_router(stocks.router)
     app.include_router(calendar.router)
+    app.include_router(screening.router)
     app.include_router(insights.router)
     app.include_router(workspace.router)
     app.include_router(news_router.router)

@@ -28,6 +28,7 @@ class RunRecord:
     client_request_id: str
     question: str
     symbols: list[str]
+    requested_model: str | None
     status: str
     model: str | None
     direction: str | None
@@ -47,7 +48,7 @@ class RunEvent:
 
 
 _RUN_COLUMNS = (
-    "id, user_id, conversation_id, client_request_id, question, symbols, status, "
+    "id, user_id, conversation_id, client_request_id, question, symbols, requested_model, status, "
     "model, direction, confidence, result, error, created_at, finished_at"
 )
 
@@ -60,6 +61,7 @@ def _to_run(row: dict[str, Any]) -> RunRecord:
         client_request_id=row["client_request_id"],
         question=row["question"],
         symbols=list(row["symbols"] or []),
+        requested_model=row.get("requested_model"),
         status=row["status"],
         model=row["model"],
         direction=row["direction"],
@@ -418,6 +420,7 @@ async def create_run_with_message(
     client_request_id: str,
     question: str,
     symbols: list[str],
+    requested_model: str | None = None,
 ) -> tuple[RunRecord, bool]:
     """Create the run and its user message in one transaction.
 
@@ -434,11 +437,19 @@ async def create_run_with_message(
                 await cur.execute(
                     f"""
                     INSERT INTO trade_agent_run
-                        (user_id, conversation_id, client_request_id, question, symbols, status)
-                    VALUES (%s, %s, %s, %s, %s, 'queued')
+                        (user_id, conversation_id, client_request_id, question, symbols,
+                         requested_model, status)
+                    VALUES (%s, %s, %s, %s, %s, %s, 'queued')
                     RETURNING {_RUN_COLUMNS}
                     """,
-                    (user_id, conversation_id, client_request_id, question, symbols),
+                    (
+                        user_id,
+                        conversation_id,
+                        client_request_id,
+                        question,
+                        symbols,
+                        requested_model,
+                    ),
                 )
                 row = await cur.fetchone()
             assert row is not None

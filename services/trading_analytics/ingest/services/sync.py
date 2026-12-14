@@ -6,6 +6,7 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
+from ingest.datasource.errors import SourceError
 from ingest.domain import PERIODS, Counts, JobType, Period, Source
 from ingest.services import clean, sources
 from ingest.store import market
@@ -52,7 +53,14 @@ async def sync_calendar(pool: Pool, start: date, end: date) -> int:
     return await market.upsert_calendar(pool, rows)
 
 
-async def sync_symbol(pool: Pool, symbol: str, job_type: JobType) -> Counts:
+async def sync_symbol(
+    pool: Pool,
+    symbol: str,
+    job_type: JobType,
+    *,
+    periods: tuple[Period, ...] = PERIODS,
+    include_factors: bool = True,
+) -> Counts:
     if not await market.symbol_exists(pool, symbol):
         raise SymbolNotFoundError(symbol)
     async with pool.connection() as lock_conn:
@@ -60,19 +68,26 @@ async def sync_symbol(pool: Pool, symbol: str, job_type: JobType) -> Counts:
             raise SymbolBusyError(symbol)
         await lock_conn.commit()
         try:
-            return await _sync_locked(pool, lock_conn, symbol, job_type)
+            return await _sync_locked(pool, lock_conn, symbol, job_type, periods, include_factors)
         finally:
             await market.release_symbol_lock(lock_conn, symbol)
 
 
 async def _sync_locked(
-    pool: Pool, conn: AsyncConnection[Any], symbol: str, job_type: JobType
+    pool: Pool,
+    conn: AsyncConnection[Any],
+    symbol: str,
+    job_type: JobType,
+    periods: tuple[Period, ...] = PERIODS,
+    include_factors: bool = True,
 ) -> Counts:
     today = today_shanghai()
     total = Counts()
-    for period in PERIODS:
+    for period in periods:
         total = total + await _sync_bars(pool, conn, symbol, period, job_type, today)
-    return total + await _sync_factors(pool, conn, symbol, job_type, today)
+    if include_factors:
+        total = total + await _sync_factors(pool, conn, symbol, job_type, today)
+    return total
 
 
 async def _sync_bars(
@@ -99,6 +114,8 @@ async def _sync_bars(
     )
     try:
         raw, source = await sources.fetch_bars(symbol, period, start, today)
+        if full and not raw:
+            raise SourceError(f"{period} history source returned no rows for initial backfill")
         rows, dropped = clean.clean_bars(symbol, period, raw, source)
         async with conn.transaction():
             written = await market.upsert_bars(conn, rows)
