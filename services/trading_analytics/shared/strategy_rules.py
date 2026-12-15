@@ -17,7 +17,21 @@ SYMBOL = re.compile(r"^[0-9]{6}\.(SH|SZ|BJ)$")
 class Expression(BaseModel):
     model_config = ConfigDict(extra="forbid")
     op: (
-        Literal["and", "or", "gt", "gte", "lt", "lte", "cross_above", "cross_below", "mul"] | None
+        Literal[
+            "and",
+            "or",
+            "gt",
+            "gte",
+            "lt",
+            "lte",
+            "cross_above",
+            "cross_below",
+            "mul",
+            "add",
+            "sub",
+            "div",
+        ]
+        | None
     ) = None
     args: list[Expression] = Field(default_factory=list, max_length=8)
     left: Expression | None = None
@@ -25,7 +39,7 @@ class Expression(BaseModel):
     field: Literal["open", "high", "low", "close", "volume"] | None = None
     indicator: Literal["SMA"] | None = None
     window: int = Field(default=1, ge=1, le=120)
-    lag: int = Field(default=0, ge=0, le=5)
+    lag: int = Field(default=0, ge=0, le=120)
     constant: str | None = None
 
     @model_validator(mode="after")
@@ -41,11 +55,11 @@ class Expression(BaseModel):
                 or self.window != 1
             ):
                 raise ValueError("运算节点不能包含数值字段")
-            if self.op in {"and", "or", "mul"}:
+            if self.op in {"and", "or", "mul", "add", "sub", "div"}:
                 if not self.args or self.left or self.right:
                     raise ValueError("逻辑/乘法运算需要args")
-                if self.op == "mul" and len(self.args) != 2:
-                    raise ValueError("乘法需要两个参数")
+                if self.op in {"mul", "add", "sub", "div"} and len(self.args) != 2:
+                    raise ValueError("数值运算需要两个参数")
             elif not self.left or not self.right or self.args:
                 raise ValueError("比较运算需要left/right")
         elif self.args or self.left or self.right:
@@ -102,7 +116,7 @@ def check_tree(node: Expression, depth: int = 0) -> tuple[str, int, int]:
     if count > 40:
         raise ValueError("策略规则超过40个节点")
     return (
-        "number" if node.op == "mul" else "boolean",
+        "number" if node.op in {"mul", "add", "sub", "div"} else "boolean",
         max(samples) + int(node.op in {"cross_above", "cross_below"}),
         count,
     )
@@ -120,9 +134,32 @@ def uses_market_data(node: Expression) -> bool:
 
 class Selection(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    metric: Literal["return"] = "return"
+    metric: Literal["return", "factor_score"] = "return"
     window: int = Field(default=20, ge=1, le=120)
     top: int = Field(default=5, ge=1, le=5)
+
+
+class Factor(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: str = Field(pattern=r"^[a-z][a-z0-9_]{0,31}$")
+    name: str = Field(min_length=1, max_length=80)
+    rationale: str = Field(min_length=1, max_length=600)
+    condition: Expression
+    weight: str = "1"
+    evidenceIds: list[str] = Field(default_factory=list, max_length=12)
+
+    @model_validator(mode="after")
+    def valid(self) -> Factor:
+        kind, samples, _ = check_tree(self.condition)
+        if kind != "boolean" or samples > 130 or not uses_market_data(self.condition):
+            raise ValueError("因子必须是有市场数据支撑的布尔条件，最多130根日线")
+        try:
+            weight = Decimal(self.weight)
+        except InvalidOperation as exc:
+            raise ValueError("因子权重格式错误") from exc
+        if not weight.is_finite() or not 0 < weight <= 100:
+            raise ValueError("因子权重须大于0且不超过100")
+        return self
 
 
 class Definition(BaseModel):
@@ -135,12 +172,21 @@ class Definition(BaseModel):
     condition: Expression
     selection: Selection | None = None
     assumptions: list[str] = Field(default_factory=list, max_length=10)
+    factors: list[Factor] = Field(default_factory=list, max_length=8)
+    minimumScore: int | None = Field(default=None, ge=0, le=100)
+    generationReview: dict[str, Any] | None = None
 
     @model_validator(mode="after")
     def executable(self) -> Definition:
         kind, samples, _ = check_tree(self.condition)
         if kind != "boolean" or samples > 130 or not uses_market_data(self.condition):
             raise ValueError("需要可执行的条件，最多130根日线")
+        if len({f.id for f in self.factors}) != len(self.factors):
+            raise ValueError("因子ID不能重复")
+        if self.minimumScore is not None and not self.factors:
+            raise ValueError("最低评分需要因子")
+        if self.selection and self.selection.metric == "factor_score" and not self.factors:
+            raise ValueError("因子评分排名需要因子")
         if self.universe.type == "market" and self.selection is None:
             self.selection = Selection()
         if self.universe.type != "market" and self.selection is not None:
@@ -152,7 +198,12 @@ def describe_definition(definition: Definition) -> str:
     explanation = describe(definition.condition)
     if definition.selection:
         s = definition.selection
-        explanation += f"；按近{s.window}个交易日涨幅从高到低，选前{s.top}只"
+        metric = "多因子加权评分" if s.metric == "factor_score" else f"近{s.window}个交易日涨幅"
+        explanation += f"；按{metric}从高到低，选前{s.top}只"
+    if definition.factors:
+        explanation += "；因子条件满足计入权重，归一化评分0—100分，缺数据不计为零"
+        if definition.minimumScore is not None:
+            explanation += f"；评分至少{definition.minimumScore}分"
     return explanation
 
 
@@ -171,8 +222,15 @@ def describe(node: Expression) -> str:
         if node.indicator:
             value = f"{value}{node.window}日均值"
         return f"前{node.lag}日的{value}" if node.lag else value
-    if node.op in {"and", "or", "mul"}:
-        separator = {"and": " 且 ", "or": " 或 ", "mul": " × "}[node.op]
+    if node.op in {"and", "or", "mul", "add", "sub", "div"}:
+        separator = {
+            "and": " 且 ",
+            "or": " 或 ",
+            "mul": " × ",
+            "add": " + ",
+            "sub": " − ",
+            "div": " ÷ ",
+        }[node.op]
         return "(" + separator.join(describe(a) for a in node.args) + ")"
     assert node.left and node.right
     operators = {
@@ -189,9 +247,18 @@ def describe(node: Expression) -> str:
 def number(node: Expression, bars: list[Bar], offset: int = 0) -> Decimal | None:
     if node.constant is not None:
         return Decimal(node.constant)
-    if node.op == "mul":
+    if node.op in {"mul", "add", "sub", "div"}:
         values = [number(a, bars, offset) for a in node.args]
-        return None if any(v is None for v in values) else values[0] * values[1]  # type: ignore[operator]
+        a, b = values
+        if a is None or b is None:
+            return None
+        if node.op == "div":
+            return a / b if b else None
+        if node.op == "add":
+            return a + b
+        if node.op == "sub":
+            return a - b
+        return a * b
     end = len(bars) - node.lag - offset
     start = end - node.window
     if start < 0 or end <= 0 or not node.field:
@@ -200,6 +267,41 @@ def number(node: Expression, bars: list[Bar], offset: int = 0) -> Decimal | None
     if not all(v.is_finite() for v in numbers):
         return None
     return sum(numbers, Decimal(0)) / len(numbers)
+
+
+def required_samples(definition: Definition) -> int:
+    return max(
+        check_tree(definition.condition)[1],
+        *(check_tree(f.condition)[1] for f in definition.factors),
+        definition.selection.window + 1
+        if definition.selection and definition.selection.metric == "return"
+        else 1,
+    )
+
+
+def evaluate_definition(definition: Definition, bars: list[Bar]) -> dict[str, Any]:
+    result = evaluate(definition.condition, bars)
+    if not definition.factors:
+        return result
+    factors = [
+        {"id": f.id, "name": f.name, "weight": f.weight, **evaluate(f.condition, bars)}
+        for f in definition.factors
+    ]
+    score = None
+    if all(f["value"] is not None for f in factors):
+        total = sum((Decimal(f.weight) for f in definition.factors), Decimal(0))
+        matched = sum((Decimal(f["weight"]) for f in factors if f["value"]), Decimal(0))
+        score = matched / total * 100
+    elif result["value"] is not False:
+        result["value"] = None
+    if definition.minimumScore is not None:
+        gate = None if score is None else score >= definition.minimumScore
+        result["value"] = (
+            False
+            if False in (result["value"], gate)
+            else (None if None in (result["value"], gate) else True)
+        )
+    return {**result, "factors": factors, "factorScore": str(score) if score is not None else None}
 
 
 def evaluate(node: Expression, bars: list[Bar]) -> dict[str, Any]:

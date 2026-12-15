@@ -18,7 +18,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from agent.clients.catalog import fetch_available_models
-from agent.clients.user import NoLLMConfigError, UserClient
+from agent.clients.user import LLMConfig, NoLLMConfigError, UserClient
 from agent.store import runs
 from shared.db import Connectable
 from shared.http import CODE_BAD_REQUEST, CODE_CONFLICT, CODE_INTERNAL, AppError, ok
@@ -49,6 +49,14 @@ class MessageIn(BaseModel):
 
 class ChartReceipt(BaseModel):
     status: Literal["rendered", "applied", "failed"]
+
+
+class ModelDiscoveryIn(BaseModel):
+    baseUrl: str = Field(min_length=1, max_length=2048)
+    apiKey: str = Field(default="", max_length=4096, repr=False)
+    apiProtocol: Literal[
+        "openai-chat-completions", "openai-responses", "anthropic-messages", "gemini-api"
+    ] = "openai-responses"
 
 
 class ConversationIn(BaseModel):
@@ -106,6 +114,45 @@ def _envelope(code: int, msg: str, data: Any) -> JSONResponse:
 
 def build_router(pool: Connectable, starter: RunStarter) -> APIRouter:
     router = APIRouter(prefix="/internal/agent")
+
+    @router.post("/models")
+    async def discover_models(
+        body: ModelDiscoveryIn,
+        request: Request,
+        x_user_id: str | None = Header(default=None, alias="X-User-Id"),
+    ) -> dict[str, Any]:
+        user_id = _user_id(x_user_id)
+        key = body.apiKey.strip()
+        if not key:
+            try:
+                saved = await request.app.state.user_client.effective_llm_config(
+                    user_id, "model-catalog"
+                )
+            except NoLLMConfigError as exc:
+                raise AppError(409, CODE_CONFLICT, "请填写 API Key") from exc
+            # A saved credential must never be forwarded to a different destination.
+            if body.baseUrl.rstrip("/") != saved.base_url.rstrip("/"):
+                raise AppError(400, CODE_BAD_REQUEST, "更换 API 地址时请重新填写 API Key")
+            key = saved.api_key
+        config = LLMConfig(
+            base_url=body.baseUrl.strip(),
+            api_key=key,
+            api_protocol=body.apiProtocol,
+            model_main="",
+            model_fast="",
+            source="preview",
+        )
+        try:
+            models = await fetch_available_models(config)
+        except ValueError as exc:
+            raise AppError(400, CODE_BAD_REQUEST, "API 地址无效或不允许访问") from exc
+        except Exception as exc:
+            raise AppError(
+                502, CODE_INTERNAL, "获取模型失败，请检查地址、密钥和服务商状态"
+            ) from exc
+        if not models:
+            raise AppError(502, CODE_INTERNAL, "服务商未返回可用模型，请手动添加或检查接口")
+        return ok({"items": models})
 
     @router.get("/models")
     async def list_available_models(

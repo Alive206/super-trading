@@ -52,7 +52,10 @@ async def test_compilation_stream_persists_progress_and_ready_definition(
     draft = await store.create_draft(
         pool, USER, "stream-draft", "600519.SH上穿20日线且成交量超过前5日均值1.5倍"
     )
-    await StrategyService(RunDeps(pool, user, AsyncMock(), None)).compile(draft)
+    ingest = AsyncMock()
+    ingest.overview.return_value = {"items": [{"name": "沪深300"}]}
+    ingest.bars.return_value = bars()
+    await StrategyService(RunDeps(pool, user, ingest, None)).compile(draft)
     saved = await store.one(
         pool, "SELECT * FROM trade_agent_strategy_draft WHERE id=%s", (draft["id"],)
     )

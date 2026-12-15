@@ -26,7 +26,10 @@ def models_url(base_url: str, protocol: str) -> str:
     if protocol == "gemini-api":
         prefix = parts.path.rstrip("/").removesuffix("/v1beta")
         return urlunsplit((parts.scheme, parts.netloc, prefix + "/v1beta/models", "", ""))
-    path = parts.path.rstrip("/") + "/models"
+    prefix = parts.path.rstrip("/")
+    if not prefix:
+        prefix = "/v1"
+    path = prefix + "/models"
     return urlunsplit((parts.scheme, parts.netloc, path, "", ""))
 
 
@@ -79,6 +82,7 @@ async def fetch_available_models(config: LLMConfig) -> list[dict[str, str]]:
     elif config.api_protocol == "gemini-api":
         headers = {"x-goog-api-key": config.api_key}
     async with (
+        asyncio.timeout(CATALOG_TIMEOUT_SECONDS),
         httpx.AsyncClient(timeout=timeout, follow_redirects=False, trust_env=False) as client,
         client.stream("GET", url, headers=headers) as response,
     ):

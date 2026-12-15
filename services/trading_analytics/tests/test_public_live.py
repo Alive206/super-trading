@@ -154,7 +154,7 @@ def test_http_errors_are_wrapped_without_leaking_response() -> None:
         source.tencent_quote("000530.SZ")
 
 
-async def test_fallback_reports_real_source_and_cools_failed_provider_across_symbols() -> None:
+async def test_fallback_cooldown_is_isolated_per_symbol() -> None:
     points = [{"time": 1796002200000, "price": 11, "average": None, "volume": 100, "amount": 1100}]
     with (
         patch.object(source, "tencent_minutes", side_effect=SourceError("unavailable")) as primary,
@@ -164,15 +164,15 @@ async def test_fallback_reports_real_source_and_cools_failed_provider_across_sym
         result = await live.intraday("000530.SZ")
         await live.intraday("600519.SH")
         assert result["source"] == "sina" and result["points"] == points
-        assert primary.call_count == 1 and fallback.call_count == 2
+        assert primary.call_count == 2 and fallback.call_count == 2
         eastmoney.assert_not_called()
         live._cache.clear()
         with patch(
             "ingest.services.live.time.monotonic",
-            return_value=live._cooldowns["minutes:tencent"] + 1,
+            return_value=live._cooldowns["minutes:000530.SZ:tencent"] + 1,
         ):
             await live.intraday("000530.SZ")
-        assert primary.call_count == 2
+        assert primary.call_count == 3
 
 
 async def test_all_fail_and_cooldowns_prevent_repeated_upstream_requests() -> None:

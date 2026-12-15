@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Plus, Trash2 } from "lucide-react";
+import { Plus, Trash2, RefreshCw, Server, Boxes, Check, Search } from "lucide-react";
 import {
   errorMessage,
   getAvailableModels,
@@ -24,6 +24,7 @@ const protocols: { value: ModelProtocol; label: string }[] = [
 ];
 
 export function ModelSettings() {
+  const [query, setQuery] = useState("");
   const [current, setCurrent] = useState<ModelConfig | null>(null);
   const [loadError, setLoadError] = useState("");
   const [displayName, setDisplayName] = useState("自定义");
@@ -68,7 +69,7 @@ export function ModelSettings() {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy) return;
+    if (busy || fetchingModels) return;
     if (!baseUrl.trim()) {
       setSaveError("请填写 API 地址");
       return;
@@ -81,6 +82,7 @@ export function ModelSettings() {
       setSaveError("首次保存请填写 API Key");
       return;
     }
+    if (!models.length) {setSaveError("请先获取或添加至少一个模型"); return;}
     setBusy(true);
     setSaveError("");
     setSaved(false);
@@ -117,20 +119,24 @@ export function ModelSettings() {
   }
 
   async function fetchModels() {
-    if (!current?.hasKey || apiKey.trim() || baseUrl.trim() !== current.baseUrl || apiProtocol !== current.apiProtocol) return;
+    if (fetchingModels || !baseUrl.trim() || (!apiKey.trim() && !current?.hasKey)) return;
     setFetchingModels(true);
     setFetchMessage("");
     setFetchError("");
     try {
-      const available = await getAvailableModels();
+      const available = await getAvailableModels({baseUrl: baseUrl.trim(), apiKey: apiKey.trim(), apiProtocol});
+      if (!available.length) throw new Error("服务商未返回模型，请手动添加模型 ID");
+      setDefaultMain(value => value || available[0].model);
+      setDefaultFast(value => value || available[0].model);
       setModels((existing) => {
-        const known = new Set(existing.map((entry) => entry.model));
+        const usable = existing.filter(entry => entry.model.trim());
+        const known = new Set(usable.map((entry) => entry.model));
         const additions = available.filter((entry) => {
           if (known.has(entry.model)) return false;
           known.add(entry.model);
           return true;
         });
-        return [...existing, ...additions].slice(0, 100);
+        return [...usable, ...additions].slice(0, 100);
       });
       setFetchMessage(`已同步 ${available.length} 个可用模型，并自动添加未收录项`);
       setSaved(false);
@@ -144,62 +150,43 @@ export function ModelSettings() {
   return (
     <section className="model-settings" aria-label="模型配置">
       <div className="model-settings-head">
-        <h2>模型配置</h2>
+        <div><h2>模型配置</h2><p>连接你的模型服务，获取目录并设置默认模型。</p></div>
         <span className="muted">{loadError || (!current ? "加载中…" : current.hasKey ? `已保存 · Key 末四位 ${current.apiKeyLast4}` : "尚未配置")}</span>
       </div>
 
       <form className="model-settings-form" onSubmit={(event) => void submit(event)}>
-        <div className="model-profile-card">
-          <div className="model-profile-head">
-            <input aria-label="配置名称" value={displayName}
-              onChange={(event) => setDisplayName(event.target.value)} placeholder="配置名称" />
-            <span className="model-profile-tag">自定义</span>
-            <span className={`model-status-dot${current?.hasKey ? " connected" : ""}`} aria-label={current?.hasKey ? "已配置" : "未配置"} />
-          </div>
-
+        <fieldset disabled={busy || fetchingModels} className="model-profile-card">
+          <div className="model-section-title"><Server size={16}/><div><h3>服务连接</h3><p>填写服务地址和密钥，无需先保存即可获取模型。</p></div></div>
+          <label>配置名称<input aria-label="配置名称" value={displayName} onChange={event => {setDisplayName(event.target.value); setSaved(false);}} placeholder="例如：我的模型服务"/></label>
+          <label>API 地址<input type="url" value={baseUrl} placeholder="https://api.example.com/v1" onChange={event => {setBaseUrl(event.target.value); setSaved(false);}} required/></label>
+          <label>API 协议<AppSelect value={apiProtocol} onChange={value => {setApiProtocol(value); setSaved(false);}} options={protocols} label="API 协议" variant="field"/></label>
           <label>
             API 密钥
             <input type="password" value={apiKey} placeholder={current?.hasKey ? `已保存的 API Key ····${current.apiKeyLast4}（留空则保留）` : "请输入 API Key"}
-              autoComplete="new-password" onChange={(event) => setApiKey(event.target.value)} />
+              autoComplete="new-password" onChange={(event) => {setApiKey(event.target.value); setSaved(false);}} />
           </label>
           {current?.hasKey && <p className="model-key-hint">已使用加密保存的 API Key。填写新 Key 可替换。</p>}
 
-          <details className="model-advanced" open>
-            <summary>自定义设置</summary>
-            <label>
-              显示名称
-              <input value={displayName} onChange={(event) => setDisplayName(event.target.value)} />
-            </label>
-            <label>
-              API 地址
-              <input type="url" value={baseUrl} placeholder="https://api.example.com/v1"
-                onChange={(event) => setBaseUrl(event.target.value)} required />
-            </label>
-            <label>
-              API 协议
-              <AppSelect value={apiProtocol} onChange={setApiProtocol} options={protocols}
-                label="API 协议" variant="field" />
-            </label>
-          </details>
-
+        </fieldset>
+        <div className="model-profile-card model-directory-panel">
           <div className="model-catalog-head">
-            <div><strong>模型目录</strong><small>已自定义模型目录</small></div>
+            <div className="model-section-title"><Boxes size={16}/><div><h3>模型目录 <span>{models.length}</span></h3><p>从服务商自动获取，也可以手动添加。</p></div></div>
             <div className="model-catalog-actions">
               <button type="button" className="model-text-action" onClick={restoreDefaults}>恢复默认模型</button>
               <button type="button" className="model-text-action" onClick={() => void fetchModels()}
-                disabled={fetchingModels || !current?.hasKey || !!apiKey.trim() || baseUrl.trim() !== current?.baseUrl || apiProtocol !== current?.apiProtocol}>
-                {fetchingModels ? "获取中…" : "获取可用模型"}
+                disabled={fetchingModels || busy || !baseUrl.trim() || (!apiKey.trim() && !current?.hasKey)}>
+                <RefreshCw size={13} className={fetchingModels ? "animate-spin" : ""}/>{fetchingModels ? "获取中…" : "获取可用模型"}
               </button>
             </div>
           </div>
-          {(!current?.hasKey || !!apiKey.trim() || baseUrl.trim() !== current?.baseUrl || apiProtocol !== current?.apiProtocol) &&
-            <small className="muted">获取模型前请先保存当前 API 地址、协议和 Key</small>}
+          <p className="model-discovery-hint">使用当前填写的配置请求模型目录；获取后点击保存生效。</p>
+          <label className="model-search"><Search size={14}/><input aria-label="搜索模型" placeholder="搜索模型名称或 ID" value={query} onChange={event => setQuery(event.target.value)}/></label>
           {fetchMessage && <p className="model-key-hint" role="status">{fetchMessage}</p>}
           {fetchError && <p className="error" role="alert">{fetchError}</p>}
           <div className="model-catalog-list">
             {models.map((entry, index) => (
-              <div className="model-catalog-row" key={index}>
-                <span className="model-row-grip" aria-hidden="true">≡</span>
+              <div className="model-catalog-row" key={index} hidden={!!query && !`${entry.name} ${entry.model}`.toLowerCase().includes(query.toLowerCase())}>
+                <span className="model-row-grip" aria-hidden="true">{String(index + 1).padStart(2, "0")}</span>
                 <input aria-label={`模型 ${index + 1} 显示名称`} value={entry.name}
                   placeholder="显示名称" onChange={(event) => updateModel(index, "name", event.target.value)} />
                 <input aria-label={`模型 ${index + 1} ID`} value={entry.model}
@@ -211,14 +198,16 @@ export function ModelSettings() {
               </div>
             ))}
           </div>
+          {!models.length && <div className="model-directory-empty"><Boxes size={26} strokeWidth={1}/><strong>尚未添加模型</strong><p>填写连接信息后，点击“获取可用模型”。</p></div>}
           <Button type="button" variant="outline" size="sm" className="model-add-button"
             onClick={() => setModels((existing) => [...existing, { name: "", model: "" }])}>
             <Plus /> 添加模型
           </Button>
         </div>
 
+        <div className="model-profile-card model-default-panel"><div className="model-section-title"><Check size={16}/><div><h3>默认模型</h3><p>用于策略研究与快速任务，可选择同一模型。</p></div></div><div className="model-default-fields"><label>主模型<AppSelect label="主模型" variant="field" value={defaultMain} onChange={value => {setDefaultMain(value); setSaved(false);}} options={models.filter(entry => entry.model.trim()).map(entry => ({value: entry.model, label: entry.name || entry.model}))}/></label><label>快速模型<AppSelect label="快速模型" variant="field" value={defaultFast} onChange={value => {setDefaultFast(value); setSaved(false);}} options={models.filter(entry => entry.model.trim()).map(entry => ({value: entry.model, label: entry.name || entry.model}))}/></label></div></div>
         <div className="model-settings-actions">
-          <Button type="submit" disabled={busy}>{busy ? "保存中…" : "保存"}</Button>
+          <Button type="submit" disabled={busy || fetchingModels || !current || !models.length}>{busy ? "保存中…" : "保存"}</Button>
           {saved && <span role="status" className="muted">已保存</span>}
           {saveError && <span className="error" role="alert">{saveError}</span>}
         </div>

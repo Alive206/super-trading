@@ -15,17 +15,14 @@ from ingest.store import market
 from ingest.store import screening as store
 from shared.db import Pool
 from shared.market_types import Bar
-from shared.strategy_rules import Definition, check_tree, evaluate
+from shared.strategy_rules import Definition, evaluate_definition, required_samples
 from shared.timeouts import MARKET_SOURCE_SECONDS
 
 
 def assess_candidate(
     definition: Definition, rows: list[dict[str, Any]], expected: date, days: list[date]
 ) -> tuple[dict[str, Any] | None, str]:
-    needed = max(
-        check_tree(definition.condition)[1],
-        definition.selection.window + 1 if definition.selection else 1,
-    )
+    needed = required_samples(definition)
     if not rows or rows[-1]["trade_date"] != expected:
         return None, "missing"
     if len(rows) < needed or [r["trade_date"] for r in rows[-needed:]] != days[-needed:]:
@@ -49,8 +46,8 @@ def assess_candidate(
                 adjusted=definition.adjust == "qfq",
             )
         )
-    result = evaluate(definition.condition, bars)
-    if result["value"] is None:
+    result = evaluate_definition(definition, bars)
+    if result["value"] is None or (definition.factors and result["factorScore"] is None):
         return None, "insufficient"
     window = definition.selection.window if definition.selection else 20
     previous = rows[-window - 1]["close"] if len(rows) > window else None
@@ -58,6 +55,8 @@ def assess_candidate(
     if previous and definition.adjust == "qfq":
         previous *= latest_factor / rows[-window - 1]["factor"]
     score = (last_close / previous - 1) * 100 if previous and previous > 0 else None
+    if definition.selection and definition.selection.metric == "factor_score":
+        score = Decimal(result["factorScore"])
     if definition.selection and score is None:
         return None, "insufficient"
     return {
@@ -92,10 +91,7 @@ async def screen(pool: Pool, definition: Definition, day: date) -> dict[str, Any
             "summary": "交易日期缺失，无法筛选",
             "symbols": [],
         }
-    needed = max(
-        check_tree(definition.condition)[1],
-        definition.selection.window + 1 if definition.selection else 1,
-    )
+    needed = required_samples(definition)
     days = await market.trade_days_between(pool, expected - timedelta(days=730), expected)
     if len(days) < needed:
         return {

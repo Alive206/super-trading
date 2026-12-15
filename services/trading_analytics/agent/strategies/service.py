@@ -12,10 +12,8 @@ from agent.graph.runtime import RunContext
 from agent.services.runner import RunDeps, redact
 from agent.store import strategies as store
 from agent.strategies.compiler import build_compiler
-from agent.strategies.defaults import trend_preset
 from agent.strategies.execution import ExecutionContext, build_execution_graph
 from agent.strategies.rules import Definition
-from shared.strategy_rules import describe_definition
 
 log = logging.getLogger(__name__)
 
@@ -30,24 +28,10 @@ class StrategyService:
             await store.draft_event(
                 self.deps.pool, draft["id"], {"status": "running", "node": "resolve_symbols"}
             )
-            preset = trend_preset(draft["prompt"])
-            if preset:
-                await store.finish_draft(
-                    self.deps.pool,
-                    draft["id"],
-                    {
-                        "status": "ready",
-                        "definition": preset.model_dump(),
-                        "explanation": describe_definition(preset),
-                        "assumptions": preset.assumptions,
-                        "questions": [],
-                    },
-                )
-                return
             cfg = await self.deps.user.effective_llm_config(draft["user_id"], str(draft["id"]))
             secret = cfg.api_key
             llm = await asyncio.to_thread(build_chat_model, cfg, cfg.model_main)
-            async with asyncio.timeout(90):
+            async with asyncio.timeout(180):
                 result: dict[str, Any] = {}
                 async for mode, payload in build_compiler().astream(
                     {"prompt": draft["prompt"]},

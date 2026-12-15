@@ -122,6 +122,8 @@ async def test_compiler_resolves_name_and_never_enables_strategy() -> None:
         AIMessage(content=json.dumps({"definition": definition(), "questions": []})),
     ]
     ingest = AsyncMock()
+    ingest.overview.return_value = {"items": [{"name": "沪深300", "date": "2026-12-15"}]}
+    ingest.bars.return_value = bars()
     ingest.search.return_value = [{"symbol": "600519.SH", "name": "贵州茅台"}]
     output = await build_compiler().ainvoke(
         {"prompt": "贵州茅台收盘上穿20日均线且放量1.5倍"},

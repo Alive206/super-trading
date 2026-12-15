@@ -84,7 +84,7 @@ async def _cached(
 async def intraday(symbol: str, trade_date: date | None = None) -> dict[str, Any]:
     async def fetch() -> dict[str, Any]:
         points, source = await _select(
-            "minutes",
+            f"minutes:{symbol}",
             [
                 ("tencent", lambda: public_live.tencent_minutes(symbol)),
                 ("sina", lambda: public_live.sina_minutes(symbol)),
@@ -111,7 +111,7 @@ async def intraday(symbol: str, trade_date: date | None = None) -> dict[str, Any
 async def quote(symbol: str) -> dict[str, Any]:
     async def fetch() -> dict[str, Any]:
         data, _ = await _select(
-            "quote",
+            f"quote:{symbol}",
             [
                 ("tencent", lambda: public_live.tencent_quote(symbol)),
                 ("sina", lambda: public_live.sina_quote(symbol)),

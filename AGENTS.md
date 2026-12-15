@@ -58,7 +58,7 @@ ingest ──► account_center（推送行情，拉取活跃订阅标的）
 | --- | --- | --- |
 | traefik | iam（ForwardAuth）、account_center、ingest、agent | 入口路由与鉴权 |
 | iam | account_center | 校验账号密码（`POST /internal/account/auth/verify`） |
-| agent | ingest | 智能分析、策略与回测取数；读取日线、报价、分时、资金流、财务披露与交易日历 |
+| agent | ingest | 智能分析、策略与回测取数；读取日线、报价、分时、资金流、财务披露、交易日历与全市场批量策略筛选 |
 | agent | account_center | 读取生效的模型配置、自选股与本人已验证通知邮箱（只读） |
 | ingest | account_center | 推送行情快照；读取各实例活跃订阅标的 |
 
@@ -80,6 +80,7 @@ ingest ──► account_center（推送行情，拉取活跃订阅标的）
 - **通用链路**：浏览器 → traefik（路由规则匹配路径前缀）→ 需要鉴权的路由先经 ForwardAuth 调 iam 的 `/internal/iam/verify` → 通过后注入身份头并剥离客户端同名头 → 直连下游服务。
 - **登录**：浏览器 → traefik `/v1/iam/login` → iam 调 account_center `/internal/account/auth/verify` 校验密码 → iam 签发 JWT。注册仍走 account_center（`/v1/account/auth/register`，不鉴权），邮箱必填，新账号验证邮箱前不得登录；相同用户名、密码与邮箱可在60秒后重发验证邮件。既有账号保留登录能力。
 - **智能分析与策略**：浏览器经鉴权访问 conversations、runs、strategy-drafts、strategies、notifications 的明确白名单路径；长任务返回202与jobId，SSE持久化续传。策略生成经用户启用，每日调度复用研究图；确定性规则计算不由模型覆盖。agent单执行进程通过PostgreSQL事务认领任务、保存报告与通知outbox，不使用etcd锁。后台技术研究不等待浏览器回执。
+- **自然语言策略**：常见模糊描述采用可见默认参数并由用户预览启用（近一个月=20交易日，上涨趋势=收盘价高于MA20且MA5高于MA20，最强=窗口涨幅降序，默认前5只）。全市场条件筛选由ingest通过内部HTTP批量计算，只读trade_market_*；agent不逐股请求全市场。报告保留实际数据日期、价格口径、覆盖数与剔除数，未覆盖标的不得冒充已分析。筛选首版默认不复权并在预览说明，要求前复权时只纳入具备完整因子的标的。最多5只指研究结果数量，不限制筛选范围。 生成必须经过模型和本轮市场调查，不以模板绕过；模型自主设计有依据的多因子条件与正权重，确定性引擎计算归一化评分及排名。历史检查按时间切片，明确区分描述性样本检查与样本外验证，不声称发现有效规律。当前自动执行因子仅使用日线OHLCV，财务与资金流只作研究依据；明确要求不支持的硬条件须澄清，禁止静默替换。
 - **邮箱与邮件**：account_center管理邮箱绑定与一次性验证，iam支持已验证邮箱加密码登录。agent通过内部只读notification-contact接口取已验证邮箱，SMTP在图外投递；站内消息由agent持久化并经SSE推送。SMTP密钥只放deploy/.env，邮箱不进入checkpoint。验证邮件由account_center持久化outbox投递。
 - **自选股与模型配置**：agent 调用 account_center 的内部只读接口获取。明文 Key 只在内网传输，不经过 traefik，不写入任何持久化存储、事件或 checkpoint。
 - **实时行情**：浏览器经 traefik ForwardAuth 调 `POST /v1/account/realtime/ticket` 获取30秒一次性凭证，再经 traefik `GET /v1/account/realtime/ws?ticket=...` 建立 WS；WS 路由剥离身份头并注入内部密钥，account_center 校验一次性凭证及 Origin（握手无需长期 JWT URL）。连接最长1小时，ping/pong、慢连接断开与订阅上限由 account_center 管理。ingest 经 etcd 缓存发现 account_center 所有实例，HTTP/JSON查询各实例活跃订阅并按实例批量推送报价/分时快照；仅内网共享密钥可调用，traefik不开放这些路径。已知休市日和非交易时段只对新订阅取一次快照；交易日历未知时仅冷启动取一次，不用星期几冒充开市。前端首屏/历史分时仍走HTTP，WS健康后停止定时轮询，断线降级轮询并自动重连。
@@ -433,16 +434,18 @@ app = FastAPI(lifespan=lifespan)
 
 Agent 分析采用一个 ReAct 主图：prepare → agent → tools → observe → agent，候选答案经 validate 后 finalize；技术研究封装为 analyze_technical 工具，内部使用取数、计算、绘图与回执子图。报价、新闻、资金流等按模型选择调用，不再固定全量预取。新增能力优先注册工具，复杂执行过程可封装子图。节点与工具的开始、增量结果、完成、失败都经持久化 SSE 展示，保留 callId、parentId、node、tool 与 seq，不输出模型私有 reasoning。
 
-运行依赖通过 LangGraph runtime context 注入，configurable 只放 thread_id 等非敏感标识；会话历史按本人权限有界加载，旧证据不能冒充本轮证据。默认每次最多8次模型调用、12次工具调用、3个并发读工具、180秒总时限并预留30秒收尾，技术工具仍最多3次、每标的2张图。单项市场数据含重试最多6秒，图表回执最多6秒。预算耗尽关闭工具，输出已有证据或明确缺失；不支持function calling时明确失败。首版运行器仍为单执行进程，checkpoint不代表自动恢复。
+涉及明确标的的分析必须以“未来1—5个交易日趋势预测总结”作为正文最后一节，分别给出1—2和3—5个交易日方向、成立条件、失效条件及本轮同标的证据引用；多个标的分别判断。方向必须由日期有效的行情或技术证据支持，交易日不能用自然日或普通工作日代替。缺少总结或引用时在既有预算内修正；仍不合格则追加“无法判断”及已有证据或缺口，不编造方向、目标价或概率。数据缺口在正文前折叠展示，证据覆盖与预测确定性分开。
 
-- 用 `pkg/xhttp` 统一构造客户端，**必须设超时**：查询类默认 5s，智能分析与回测类由 agent 异步返回，不超过 10s。
+运行依赖通过 LangGraph runtime context 注入，configurable 只放 thread_id 等非敏感标识；会话历史按本人权限有界加载，旧证据不能冒充本轮证据。默认每次最多8次模型调用、12次工具调用、3个并发读工具、180秒总时限并预留30秒收尾，技术工具仍最多3次、每标的2张图。单项市场数据含重试最多60秒，图表回执最多6秒。预算耗尽关闭工具，输出已有证据或明确缺失；不支持function calling时明确失败。首版运行器仍为单执行进程，checkpoint不代表自动恢复。
+
+- 用 `pkg/xhttp` 统一构造客户端，**必须设超时**：账号类查询默认5s；市场数据查询与工具含重试共用60秒总预算，数据源留出2秒响应余量；智能分析与回测异步返回。
 - 地址通过 `discovery.Watch` 缓存到本地原子值，请求时轮询，**不要每次请求都连 etcd**。
 - 失败重试 ≤ 2 次，仅对幂等 GET 重试。
 - 透传 `X-Request-Id`，便于跨语言串联日志。
 - 实时行情推送契约：浏览器 WS 消息 `subscribe` 携带股票 symbols（最多50个，替换当前订阅）；服务回 `subscribed` 后按 `snapshot` 推送 symbol/quote/intraday/updatedAt，价格与成交量单位保持既有HTTP口径。连接断开立即移除订阅；每标的保留最后快照供新订阅回放。ingest 每15秒按活跃集合合并取源，所有快照按实例拥有的订阅发送，不广播API Key或请求头。
-- Agent 分析继续通过 ingest 的既有 HTTP 接口取数；每项补充数据最多等待 6 秒，失败只记录缺失，不生成替代事实。消息来源按本人运行的 `result.evidence` 查看，保留证据编号用于校验，界面展示中文方向与来源角标。
-- 个股资金流工具使用 `/internal/market/stocks/{symbol}/fund-flow?includeSector=false`，只读取个股主力资金流及实际日期。浏览器默认仍可带行业补充，但行业等待最多1秒，不阻断个股结果；个股取源总预算4.3秒，单次1.5秒、最多重试1次，低于服务HTTP的5秒与工具6秒。东方财富明确限流不即时重试，冷却300秒；限流返回503/50301，agent保留中文限流原因且不做HTTP重试。缺数据不填零，不将行业资金流替代个股资金流。
-- 技术研究节点按情景选择 MA/EMA/BOLL/MACD/RSI/KDJ/WR/CCI/ATR/OBV/VOL 与斐波那契、候选支撑阻力、趋势拟合、区间测量。模型统一使用 Responses API（store=false），解析 text/output_text 块而不输出 reasoning。分析图采用独立日线及实际复权口径，通过 run 的 `chart` SSE 事件下发，浏览器自动在当前同标的主图切日线、对齐实际复权并应用指标和绘图，经 `POST /v1/agent/runs/{runId}/charts/{chartId}/result` 回传 rendered/applied/failed 状态。计算结果和论点进入证据，图形锚点及曲线只存 `trade_agent_run_event`，不进 checkpoint；用户工作区绘图仍由前端本地保存。每次运行最多三次技术工具调用，每标的最多两张图，回执最多等待6秒，失败不冒充已绘制。不支持工具调用的模型使用显式标注的情景规则。trace事件包含稳定调用ID、时间、状态、参数/结果；SSE按seq回放去重，draft_reset替换上一轮草稿，文本增量批量写事件，浏览器呈现可展开调用链。
+- Agent 分析继续通过 ingest 的既有 HTTP 接口取数；每项补充数据最多等待60秒（含重试，仍受运行剩余预算及30秒收尾预留限制），失败只记录缺失，不生成替代事实。消息来源按本人运行的 `result.evidence` 查看，保留证据编号用于校验，界面展示中文方向与来源角标。
+- 个股资金流工具使用 `/internal/market/stocks/{symbol}/fund-flow?includeSector=false`，只读取个股主力资金流及实际日期。浏览器默认仍可带行业补充，个股与行业分别最多等待58秒并保留成功项；个股单次取源最多58秒、最多重试1次，取源重试共用58秒预算，服务HTTP与工具含重试最多60秒。东方财富明确限流不即时重试，冷却300秒；限流返回503/50301，agent保留中文限流原因且不做HTTP重试。缺数据不填零，不将行业资金流替代个股资金流。
+- 技术研究节点按情景选择 MA/EMA/BOLL/MACD/RSI/KDJ/WR/CCI/ATR/OBV/VOL 与斐波那契、候选支撑阻力、趋势拟合、区间测量。用户模型配置支持 OpenAI Chat Completions、OpenAI Responses、Anthropic Messages 与 Gemini API，agent 按配置协议构建支持工具调用的模型；Responses 请求设置 `store=false`。所有协议只解析可见文本和工具调用，不输出模型私有 reasoning。分析图采用独立日线及实际复权口径，通过 run 的 `chart` SSE 事件下发，浏览器自动在当前同标的主图切日线、对齐实际复权并应用指标和绘图，经 `POST /v1/agent/runs/{runId}/charts/{chartId}/result` 回传 rendered/applied/failed 状态。计算结果和论点进入证据，图形锚点及曲线只存 `trade_agent_run_event`，不进 checkpoint；用户工作区绘图仍由前端本地保存。每次运行最多三次技术工具调用，每标的最多两张图，回执最多等待6秒，失败不冒充已绘制。不支持工具调用的模型使用显式标注的情景规则。trace事件包含稳定调用ID、时间、状态、参数/结果；SSE按seq回放去重，draft_reset替换上一轮草稿，文本增量批量写事件，浏览器呈现可展开调用链。
 - K 线 `/internal/market/stocks/{symbol}/bars` 支持排他的 `before=YYYY-MM-DD` 游标，返回 `hasMore`。历史缓存保存在 `trade_market_kline_bar`，不设过期或固定最早年份；缺页由 ingest 分段取源、落库后返回，图表向左滚动按需续载。上游实际历史起点与查询覆盖范围保存在 `trade_market_bar_cache`，失败不得标记覆盖。实时报价与历史复权价分开显示。
 
 ## 6. 编码约定

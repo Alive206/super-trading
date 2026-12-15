@@ -135,7 +135,7 @@ type SetUserLLMConfigReq struct {
 	UserId      int64               `header:"X-User-Id"`
 	DisplayName string              `json:"displayName,optional"`
 	BaseUrl     string              `json:"baseUrl"`
-	ApiKey      string              `json:"apiKey"`
+	ApiKey      string              `json:"apiKey,optional"`
 	ApiProtocol string              `json:"apiProtocol,optional"`
 	ModelMain   string              `json:"modelMain,optional"`
 	ModelFast   string              `json:"modelFast,optional"`

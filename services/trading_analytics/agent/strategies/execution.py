@@ -17,7 +17,8 @@ from psycopg.types.json import Jsonb
 from agent.services.runner import RunDeps, execute
 from agent.store import runs
 from agent.store import strategies as store
-from agent.strategies.rules import SHANGHAI, SYMBOL, Definition, evaluate
+from agent.strategies.rules import SHANGHAI, SYMBOL, Definition
+from shared.strategy_rules import evaluate_definition
 from shared.timeouts import MARKET_QUERY_SECONDS
 
 log = logging.getLogger(__name__)
@@ -125,7 +126,7 @@ async def assess(state: ExecutionState, runtime: Runtime[ExecutionContext]) -> d
                 and bars[-1].trade_date.isoformat() == expected
                 and all(b.adjusted == (definition.adjust == "qfq") for b in bars)
             )
-            evaluation = evaluate(definition.condition, bars if valid else [])
+            evaluation = evaluate_definition(definition, bars if valid else [])
             entries.append(
                 {
                     "symbol": symbol,

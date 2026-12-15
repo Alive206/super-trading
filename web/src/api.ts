@@ -449,8 +449,8 @@ export function getModelConfig(): Promise<ModelConfig> {
   return request<ModelConfig>('GET', '/account/llm-config')
 }
 
-export async function getAvailableModels(): Promise<ModelCatalogEntry[]> {
-  return (await request<{ items: ModelCatalogEntry[] }>('GET', '/agent/models')).items
+export async function getAvailableModels(input?: {baseUrl: string; apiKey: string; apiProtocol: ModelProtocol}): Promise<ModelCatalogEntry[]> {
+  return (await request<{ items: ModelCatalogEntry[] }>(input ? 'POST' : 'GET', '/agent/models', input)).items
 }
 
 // 保存覆盖配置；apiKey 留空时保留已存密文，响应不含 Key。

@@ -7,8 +7,11 @@ export interface StrategyDefinition {
   name: string;
   universe: {type: 'fixed' | 'watchlist' | 'market'; symbols: string[]};
   period: 'day'; adjust: 'qfq' | 'raw'; condition: Rule;
-  selection?: {metric: 'return'; window: number; top: number} | null;
+  selection?: {metric: 'return' | 'factor_score'; window: number; top: number} | null;
   assumptions?: string[];
+  factors?: {id: string; name: string; rationale: string; condition: Rule; weight: string; evidenceIds: string[]}[];
+  minimumScore?: number | null;
+  generationReview?: Pick<NonNullable<StrategyDraft['result']>, 'evidence' | 'missing' | 'validation'> | null;
 }
 export interface Strategy {
   id: number; name: string; version: number;
@@ -19,11 +22,18 @@ export interface Strategy {
 }
 export interface StrategyDraft {
   id: number; jobId: number; status: 'queued' | 'running' | 'ready' | 'clarification' | 'failed';
-  result: {definition?: StrategyDefinition; explanation?: string; assumptions?: string[]; questions?: string[]} | null;
+  result: {definition?: StrategyDefinition; explanation?: string; assumptions?: string[]; questions?: string[];
+    evidence?: {id: string; kind: string; symbol: string | null; source: string; retrievedAt: string; data: unknown}[];
+    missing?: string[];
+    validation?: {status: string; note: string; screenMissing?: string;
+      screen?: {summary?: string; dataDate?: string; coverage?: {eligible: number; total: number}};
+      items: {symbol: string; dataDate?: string; observations?: number; triggered?: number; meanForward5SessionReturnPct?: number | null; missing?: string}[]};
+  } | null;
 }
 export interface RuleResult {
   rule: string; value: boolean | null; children?: RuleResult[];
   left?: string | null; right?: string | null;
+  factorScore?: string | null; factors?: (RuleResult & {id: string; name: string; weight: string})[];
 }
 export interface StrategyExecution {
   id: number; strategy_id: number; version: number; status: string;

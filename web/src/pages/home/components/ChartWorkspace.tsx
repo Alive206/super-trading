@@ -49,7 +49,10 @@ export function ChartWorkspace({
   const isIntraday = view === "intraday" || view === "fiveDays";
   const live = useLiveMarket(market.selected?.symbol ?? null, view === "fiveDays");
   const setPeriod = setView;
-  const [overlay, setOverlay] = useState<"MA" | "BOLL" | "EMA" | "none">("MA");
+  const [candleOverlay, setCandleOverlay] = useState<"MA" | "BOLL" | "EMA" | "none">("MA");
+  const [intradayOverlay, setIntradayOverlay] = useState<"MA" | "BOLL" | "EMA" | "none">("none");
+  const overlay = isIntraday ? intradayOverlay : candleOverlay;
+  const setOverlay = isIntraday ? setIntradayOverlay : setCandleOverlay;
   const [indicator, setIndicator] = useState<Indicator>("MACD");
   const [settings, setSettings] = useState(false);
   const [expanded, setExpanded] = useState(false);

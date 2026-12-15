@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -9,6 +10,7 @@ from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from langchain_core.messages import AIMessage
 from langgraph.runtime import Runtime
 
 from agent.graph.runtime import RunContext
@@ -56,8 +58,15 @@ def rows(symbol: str, growth: int = 1) -> list[dict[str, Any]]:
 
 async def test_monthly_market_prompt_compiles_without_codes_or_model_clarification() -> None:
     model = AsyncMock()
+    model.ainvoke.side_effect = [
+        AIMessage(content='{"queries":[]}'),
+        AIMessage(content=json.dumps({"definition": preset().model_dump(), "questions": []})),
+    ]
+    ingest = AsyncMock()
+    ingest.overview.return_value = {"items": [{"name": "沪深300"}]}
+    ingest.screen.return_value = {"summary": "数据不足", "coverage": {"eligible": 0, "total": 1}}
     result = await build_compiler().ainvoke(
-        {"prompt": PROMPT}, context=RunContext(model, AsyncMock(), "monthly-default")
+        {"prompt": PROMPT}, context=RunContext(model, ingest, "monthly-default")
     )
     assert result["result"]["status"] == "ready"
     definition = Definition.model_validate(result["result"]["definition"])
@@ -67,7 +76,9 @@ async def test_monthly_market_prompt_compiles_without_codes_or_model_clarificati
     )
     assert definition.adjust == "raw"
     assert any("20个交易日" in assumption for assumption in definition.assumptions)
-    model.ainvoke.assert_not_awaited()
+    assert model.ainvoke.await_count == 2
+    ingest.overview.assert_awaited_once()
+    ingest.screen.assert_awaited_once()
 
 
 async def test_market_screen_route_keeps_internal_secret_boundary() -> None:
