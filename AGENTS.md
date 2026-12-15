@@ -78,7 +78,7 @@ ingest ──► account_center（推送行情，拉取活跃订阅标的）
 ### 关键链路
 
 - **通用链路**：浏览器 → traefik（路由规则匹配路径前缀）→ 需要鉴权的路由先经 ForwardAuth 调 iam 的 `/internal/iam/verify` → 通过后注入身份头并剥离客户端同名头 → 直连下游服务。
-- **登录**：浏览器 → traefik `/v1/iam/login` → iam 调 account_center `/internal/account/auth/verify` 校验密码 → iam 签发 JWT。注册仍走 account_center（`/v1/account/auth/register`，不鉴权）。
+- **登录**：浏览器 → traefik `/v1/iam/login` → iam 调 account_center `/internal/account/auth/verify` 校验密码 → iam 签发 JWT。注册仍走 account_center（`/v1/account/auth/register`，不鉴权），邮箱必填，新账号验证邮箱前不得登录；相同用户名、密码与邮箱可在60秒后重发验证邮件。既有账号保留登录能力。
 - **智能分析与策略**：浏览器经鉴权访问 conversations、runs、strategy-drafts、strategies、notifications 的明确白名单路径；长任务返回202与jobId，SSE持久化续传。策略生成经用户启用，每日调度复用研究图；确定性规则计算不由模型覆盖。agent单执行进程通过PostgreSQL事务认领任务、保存报告与通知outbox，不使用etcd锁。后台技术研究不等待浏览器回执。
 - **邮箱与邮件**：account_center管理邮箱绑定与一次性验证，iam支持已验证邮箱加密码登录。agent通过内部只读notification-contact接口取已验证邮箱，SMTP在图外投递；站内消息由agent持久化并经SSE推送。SMTP密钥只放deploy/.env，邮箱不进入checkpoint。验证邮件由account_center持久化outbox投递。
 - **自选股与模型配置**：agent 调用 account_center 的内部只读接口获取。明文 Key 只在内网传输，不经过 traefik，不写入任何持久化存储、事件或 checkpoint。

@@ -143,7 +143,7 @@ export async function request<T>(method: string, path: string, body?: unknown): 
   }
 }
 
-export async function register(username: string, password: string, email?: string): Promise<void> {
+export async function register(username: string, password: string, email: string): Promise<void> {
   await request('POST', '/account/auth/register', { username, password, email })
 }
 

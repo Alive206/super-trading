@@ -15,10 +15,12 @@ export function LoginForm({ onLogin }: Props) {
   const [email, setEmail] = useState("");
   const [fieldErrors, setFieldErrors] = useState<{ username?: string; password?: string; email?: string }>({});
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const submitting = useRef(false);
   const usernameRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
+  const emailRef = useRef<HTMLInputElement>(null);
 
   async function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -28,34 +30,30 @@ export function LoginForm({ onLogin }: Props) {
     if (!name || (isRegister ? name.length < 3 || name.length > 32 || name.includes('@') : name.length > 254)) {
       errors.username = isRegister ? "用户名需为 3–32 个字符，不能包含 @" : "请输入用户名或邮箱";
     }
-    if (isRegister && email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) errors.email = '邮箱格式错误';
+    if (isRegister && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) errors.email = '请填写有效邮箱，完成验证后才能登录';
     if (password.length < 8 || password.length > 72) {
       errors.password = password ? "密码需为 8–72 个字符" : "请输入密码";
     }
     setFieldErrors(errors);
     setError("");
+    setNotice("");
     if (errors.username || errors.password || errors.email) {
-      (errors.username ? usernameRef : passwordRef).current?.focus();
+      (errors.username ? usernameRef : errors.email ? emailRef : passwordRef).current?.focus();
       return;
     }
 
     submitting.current = true;
     setBusy(true);
-    let accountCreated = false;
     try {
       if (isRegister) {
-        await register(name, password, email.trim() || undefined);
-        accountCreated = true;
+        await register(name, password, email.trim());
+        setNotice("验证邮件已加入发送队列，请查收并在30分钟内打开链接完成验证，验证后才能登录。未收到邮件可在60秒后使用相同信息重新提交。");
+        return;
       }
       const res = await login(name, password);
       onLogin({ token: res.token, username: res.username });
     } catch (err) {
-      if (accountCreated) {
-        setIsRegister(false);
-        setError(`账号已创建，自动登录失败：${errorMessage(err)}，请重新登录`);
-      } else {
-        setError(errorMessage(err));
-      }
+      setError(errorMessage(err));
     } finally {
       submitting.current = false;
       setBusy(false);
@@ -64,6 +62,7 @@ export function LoginForm({ onLogin }: Props) {
 
   function toggleMode() {
     setIsRegister(!isRegister);
+    setNotice("");
     setPassword("");
     setFieldErrors({});
     setError("");
@@ -75,7 +74,7 @@ export function LoginForm({ onLogin }: Props) {
         <header className="auth-brand">
           <div>
             <h1 id="auth-title">超级交易</h1>
-            <p>{isRegister ? "创建账号" : "账号登录"}</p>
+            <p>{isRegister ? "邮箱验证注册" : "账号登录"}</p>
           </div>
         </header>
         <form className="auth-form" onSubmit={handleSubmit} noValidate aria-busy={busy}>
@@ -98,7 +97,7 @@ export function LoginForm({ onLogin }: Props) {
             disabled={busy}
             error={fieldErrors.username}
           />
-          {isRegister && <AuthField label="邮箱（选填）" icon={Mail} name="email" type="email" value={email} onChange={event => {setEmail(event.target.value); setFieldErrors(current => ({...current, email: undefined}));}} placeholder="用于邮箱登录和邮件通知，需验证" autoComplete="email" disabled={busy} error={fieldErrors.email}/>}
+          {isRegister && <AuthField ref={emailRef} label="邮箱" required icon={Mail} name="email" type="email" value={email} onChange={event => {setEmail(event.target.value); setFieldErrors(current => ({...current, email: undefined}));}} placeholder="用于邮箱登录和邮件通知，需验证" autoComplete="email" disabled={busy} error={fieldErrors.email}/>}
           <AuthField
             key={isRegister ? "register-password" : "login-password"}
             ref={passwordRef}
@@ -118,6 +117,7 @@ export function LoginForm({ onLogin }: Props) {
             disabled={busy}
             error={fieldErrors.password}
           />
+          {notice && <p className="text-sm text-muted-foreground" role="status">{notice}</p>}
           {error && (
             <div className="auth-error" role="alert">
               <CircleAlert size={16} aria-hidden="true" />
@@ -126,7 +126,7 @@ export function LoginForm({ onLogin }: Props) {
           )}
           <Button className="auth-submit group" type="submit" disabled={busy}>
             {busy && <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden="true" />}
-            {busy ? (isRegister ? "正在创建账号…" : "正在登录…") : (isRegister ? "注册并登录" : "登录")}
+            {busy ? (isRegister ? "正在创建账号…" : "正在登录…") : (isRegister ? "发送验证邮件" : "登录")}
             {!busy && <ArrowRight className="transition-transform group-hover:translate-x-0.5 motion-reduce:transition-none" aria-hidden="true" />}
           </Button>
         </form>

@@ -50,7 +50,7 @@ func (l *VerifyCredentialLogic) VerifyCredential(req *types.VerifyCredentialReq)
 		canonical string
 	)
 	err := l.svcCtx.DB.QueryRow(l.ctx,
-		`SELECT id, password_hash, username FROM account_user WHERE username = $1 OR lower(email) = lower($1) ORDER BY (username=$1) DESC LIMIT 1`, username,
+		`SELECT id, password_hash, username FROM account_user WHERE registration_pending=false AND (username = $1 OR lower(email) = lower($1)) ORDER BY (username=$1) DESC LIMIT 1`, username,
 	).Scan(&userID, &hash, &canonical)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrInvalidCredentials

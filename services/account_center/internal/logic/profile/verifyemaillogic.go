@@ -59,7 +59,7 @@ func (l *VerifyEmailLogic) VerifyEmail(req *types.EmailVerifyReq) (resp *types.E
 	if collision {
 		return nil, bad("该邮箱无法绑定，请使用其他邮箱")
 	}
-	_, err = tx.Exec(l.ctx, `UPDATE account_user SET email=$1,email_version=email_version+1 WHERE id=$2`, email, id)
+	_, err = tx.Exec(l.ctx, `UPDATE account_user SET email=$1,email_version=email_version+1,registration_pending=false WHERE id=$2`, email, id)
 	if err != nil {
 		var p *pgconn.PgError
 		if errors.As(err, &p) && p.Code == "23505" {

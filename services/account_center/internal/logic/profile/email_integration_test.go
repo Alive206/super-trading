@@ -40,7 +40,10 @@ func TestEmailLifecycleWithPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := registration.Register(&types.RegisterReq{Username: "email-integration-two", Password: "integration-test-password"})
+	if _, err = registration.Register(&types.RegisterReq{Username: "email-integration-two", Password: "integration-test-password"}); err == nil {
+		t.Fatal("registration without email accepted")
+	}
+	second, err := registration.Register(&types.RegisterReq{Username: "email-integration-two", Password: "integration-test-password", Email: "second@example.com"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,6 +56,24 @@ func TestEmailLifecycleWithPostgres(t *testing.T) {
 		t.Fatalf("unexpected pending: %+v", before)
 	}
 	credentials := account.NewVerifyCredentialLogic(ctx, s)
+	if _, err = credentials.VerifyCredential(&types.VerifyCredentialReq{Username: first.Username, Password: "integration-test-password"}); err == nil {
+		t.Fatal("pending registration authenticated by username")
+	}
+	if _, err = registration.Register(&types.RegisterReq{Username: first.Username, Password: "integration-test-password", Email: "identity@example.com"}); err == nil {
+		t.Fatal("registration resend cooldown bypassed")
+	}
+	if _, err = pool.Exec(ctx, `UPDATE account_email_verification SET created_at=now()-interval '61 seconds',expires_at=now()-interval '1 second' WHERE user_id=$1`, first.UserId); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = registration.Register(&types.RegisterReq{Username: first.Username, Password: "wrong-password", Email: "identity@example.com"}); err == nil {
+		t.Fatal("pending registration taken over with wrong password")
+	}
+	if _, err = registration.Register(&types.RegisterReq{Username: first.Username, Password: "integration-test-password", Email: "other@example.com"}); err == nil {
+		t.Fatal("pending registration taken over with another email")
+	}
+	if _, err = registration.Register(&types.RegisterReq{Username: first.Username, Password: "integration-test-password", Email: "identity@example.com"}); err != nil {
+		t.Fatalf("expired registration cannot resend: %v", err)
+	}
 	if _, err = credentials.VerifyCredential(&types.VerifyCredentialReq{Identifier: "identity@example.com", Password: "integration-test-password"}); err == nil {
 		t.Fatal("unverified email authenticated")
 	}
@@ -81,6 +102,16 @@ func TestEmailLifecycleWithPostgres(t *testing.T) {
 	identity, err := credentials.VerifyCredential(&types.VerifyCredentialReq{Identifier: "IDENTITY@EXAMPLE.COM", Password: "integration-test-password"})
 	if err != nil || identity.Username != "email-integration-one" {
 		t.Fatalf("email login failed: %v", err)
+	}
+	if _, err = credentials.VerifyCredential(&types.VerifyCredentialReq{Username: first.Username, Password: "integration-test-password"}); err != nil {
+		t.Fatalf("verified registration cannot login by username: %v", err)
+	}
+	// Accounts created before mandatory email registration retain login access.
+	if _, err = pool.Exec(ctx, `UPDATE account_user SET registration_pending=false WHERE id=$1`, second.UserId); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = credentials.VerifyCredential(&types.VerifyCredentialReq{Username: second.Username, Password: "integration-test-password"}); err != nil {
+		t.Fatalf("legacy account login blocked: %v", err)
 	}
 	if _, err = profile.NewSetEmailLogic(ctx, s).SetEmail(&types.SetEmailReq{UserId: second.UserId, Email: "identity@example.com", Password: "integration-test-password"}); err == nil {
 		t.Fatal("duplicate verified email accepted")
